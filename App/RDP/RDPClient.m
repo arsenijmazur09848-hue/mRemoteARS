@@ -88,7 +88,7 @@ static void core_onImage(void *ctx, const uint8_t *bgra, int w, int h, int strid
     static CGColorSpaceRef cs = NULL;
     if (!cs) cs = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, copy, len, freeImageData);
-    CGBitmapInfo info = kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little; // BGRA32, opaque
+    CGBitmapInfo info = (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little; // BGRA32, opaque
     CGImageRef img = CGImageCreate((size_t)w, (size_t)h, 8, 32, (size_t)stride, cs, info,
                                    provider, NULL, false, kCGRenderingIntentDefault);
     CGDataProviderRelease(provider);
@@ -183,7 +183,7 @@ static void core_onCursorShape(void *ctx, const uint8_t *bgra, int w, int h, int
 
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
     CGDataProviderRef provider = CGDataProviderCreateWithData(NULL, copy, len, freeImageData);
-    CGBitmapInfo info = kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little; // BGRA32
+    CGBitmapInfo info = (CGBitmapInfo)kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little; // BGRA32
     CGImageRef img = CGImageCreate((size_t)w, (size_t)h, 8, 32, stride, cs, info,
                                    provider, NULL, false, kCGRenderingIntentDefault);
     CGDataProviderRelease(provider);

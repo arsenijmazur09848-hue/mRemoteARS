@@ -116,7 +116,8 @@ final class TerminalSession {
 
     /// Separate object: the view must not be its own processDelegate (SwiftTerm forwards
     /// some calls to it, which would recurse).
-    private final class Delegate: NSObject, LocalProcessTerminalViewDelegate {
+    /// SwiftTerm calls it on the main queue; the callbacks hop there explicitly anyway.
+    private final class Delegate: NSObject, LocalProcessTerminalViewDelegate, @unchecked Sendable {
         let onTitle: (String) -> Void
         let onExit: (Int32?) -> Void
 
