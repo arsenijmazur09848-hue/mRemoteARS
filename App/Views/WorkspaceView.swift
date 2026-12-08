@@ -94,7 +94,7 @@ private struct TabItem: View {
     var body: some View {
         // The revision makes the title follow a rename of the connection.
         let _ = store.revision
-        let node = store.node(id: tab.nodeID)
+        let node = sessions.node(for: tab)
         HStack(spacing: 6) {
             NodeIcon(isContainer: false, icon: node?.icon ?? "", kind: node?.kind ?? .ssh)
                 .frame(width: 14, height: 14)
@@ -130,12 +130,17 @@ private struct TabItem: View {
             Button(L("Session.Rename")) { sessions.rename(tab) }
             Divider()
             if let node {
-                Button(L("Session.Reveal")) { tree.reveal(node) }
-                Button(L("Menu.Edit")) { tree.reveal(node); tree.editSelected() }
+                if !tab.isTemporary {
+                    Button(L("Session.Reveal")) { tree.reveal(node) }
+                    Button(L("Menu.Edit")) { tree.reveal(node); tree.editSelected() }
+                }
                 if node.kind == .ssh && tab.kind == .ssh {
                     Button(L("Session.OpenSFTP")) { sessions.openSFTP(node) }
                 }
-                if !node.encryptedPassword.isEmpty && store.lockedURL == nil {
+                if tab.kind == .rdp {
+                    Button(L("Session.CtrlAltDel")) { sessions.sendCtrlAltDel(tab) }
+                }
+                if tab.isTemporary || (!node.encryptedPassword.isEmpty && store.lockedURL == nil) {
                     Button(L("Detail.CopyPassword")) { sessions.copyPassword(tab) }
                 }
                 Divider()
@@ -159,17 +164,23 @@ private struct SessionContent: View {
         switch tab.kind {
         case .ssh, .sftp:
             if let terminal = tab.terminal {
-                TerminalHost(session: terminal,
-                             fontSize: prefs.terminalFontSize, theme: prefs.terminalTheme,
-                             scrollback: prefs.scrollbackLines, optionAsMeta: prefs.optionAsMeta,
-                             copyOnSelect: prefs.copyOnSelect)
+                let fontSize = prefs.terminalFontSize, theme = prefs.terminalTheme
+                let scrollback = prefs.scrollbackLines, meta = prefs.optionAsMeta, copy = prefs.copyOnSelect
+                SessionViewHost(content: terminal.view) {
+                    terminal.apply(fontSize: fontSize, theme: theme, scrollback: scrollback,
+                                   optionAsMeta: meta, copyOnSelect: copy)
+                }
+                .overlay(alignment: .top) {
+                    if ended { EndedBanner(tab: tab) }
+                }
+            }
+        case .rdp:
+            if let rdp = tab.rdp {
+                SessionViewHost(content: rdp.view)
                     .overlay(alignment: .top) {
                         if ended { EndedBanner(tab: tab) }
                     }
             }
-        case .rdp:
-            ContentUnavailableView(L("Session.RDPLaterTitle"), systemImage: "display",
-                                   description: Text(L("Session.RDPLaterBody")))
         }
     }
 }
@@ -192,15 +203,12 @@ private struct EndedBanner: View {
     }
 }
 
-/// Hosts a tab's terminal view. The view belongs to the tab, not to SwiftUI: it is moved in
-/// here when the tab comes on screen and taken out (not destroyed) when it leaves.
-struct TerminalHost: NSViewRepresentable {
-    let session: TerminalSession
-    let fontSize: Double
-    let theme: String
-    let scrollback: Int
-    let optionAsMeta: Bool
-    let copyOnSelect: Bool
+/// Hosts a tab's terminal or desktop view. The view belongs to the tab, not to SwiftUI: it
+/// is moved in here when the tab comes on screen and taken out (not destroyed) when it leaves.
+struct SessionViewHost: NSViewRepresentable {
+    let content: NSView
+    /// Runs on every SwiftUI update, to apply settings that can change while open.
+    var onUpdate: () -> Void = {}
 
     func makeNSView(context: Context) -> NSView {
         let container = NSView()
@@ -209,9 +217,8 @@ struct TerminalHost: NSViewRepresentable {
     }
 
     func updateNSView(_ container: NSView, context: Context) {
-        if session.view.superview !== container { attach(to: container) }
-        session.apply(fontSize: fontSize, theme: theme, scrollback: scrollback,
-                      optionAsMeta: optionAsMeta, copyOnSelect: copyOnSelect)
+        if content.superview !== container { attach(to: container) }
+        onUpdate()
     }
 
     static func dismantleNSView(_ container: NSView, coordinator: ()) {
@@ -220,15 +227,15 @@ struct TerminalHost: NSViewRepresentable {
 
     private func attach(to container: NSView) {
         container.subviews.forEach { $0.removeFromSuperview() }
-        let term = session.view
-        term.removeFromSuperview()
-        term.frame = container.bounds
-        term.autoresizingMask = [.width, .height]
-        container.addSubview(term)
-        // Focus the terminal, unless the user is typing somewhere else (search field).
+        let view = content
+        view.removeFromSuperview()
+        view.frame = container.bounds
+        view.autoresizingMask = [.width, .height]
+        container.addSubview(view)
+        // Focus it, unless the user is typing somewhere else (search field).
         DispatchQueue.main.async {
-            guard let window = term.window, !(window.firstResponder is NSText) else { return }
-            window.makeFirstResponder(term)
+            guard let window = view.window, !(window.firstResponder is NSText) else { return }
+            window.makeFirstResponder(view)
         }
     }
 }

@@ -35,6 +35,31 @@ targets:
         LSMinimumSystemVersion: "14.0"
         LSApplicationCategoryType: public.app-category.utilities
         NSLocalNetworkUsageDescription: "mRemoteARS connects to servers on your local network for RDP and SSH sessions."
+        # .rdp files and rdp:// links connect straight away. Alternate rank: offered in
+        # Open With, never taken over as the default viewer.
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Remote Desktop Connection
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [com.microsoft.uti.rdpfile]
+        UTImportedTypeDeclarations:
+          - UTTypeIdentifier: com.microsoft.uti.rdpfile
+            UTTypeDescription: Remote Desktop Connection
+            UTTypeConformsTo: [public.data]
+            UTTypeTagSpecification:
+              public.filename-extension: [rdp]
+              public.mime-type: [application/x-rdp]
+        CFBundleURLTypes:
+          - CFBundleURLName: com.arsenij.MyRemote.rdp
+            CFBundleURLSchemes: [rdp]
+    entitlements:
+      path: App/mRemoteARS.entitlements
+      properties:
+        # FreeRDP's codecs (AVC444 / GFX, ffmpeg, openh264) use JIT and writable+executable pages.
+        com.apple.security.cs.allow-jit: true
+        com.apple.security.cs.allow-unsigned-executable-memory: true
+        # Homebrew's FreeRDP dylibs are not signed by us; let the app load them.
+        com.apple.security.cs.disable-library-validation: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.arsenij.MyRemote
@@ -47,3 +72,19 @@ targets:
         SWIFT_VERSION: "5.0"
         SWIFT_STRICT_CONCURRENCY: minimal
         GENERATE_INFOPLIST_FILE: NO
+        # RDP: FreeRDP 3 from Homebrew (brew install freerdp). package.sh-style bundling of
+        # the dylibs into the .app comes in stage 4.
+        SWIFT_OBJC_BRIDGING_HEADER: App/Bridging-Header.h
+        CLANG_ENABLE_MODULES: YES
+        HEADER_SEARCH_PATHS:
+          - /opt/homebrew/opt/freerdp/include/freerdp3
+          - /opt/homebrew/opt/freerdp/include/winpr3
+          - /opt/homebrew/opt/openssl@3/include
+        LIBRARY_SEARCH_PATHS:
+          - /opt/homebrew/opt/freerdp/lib
+          - /opt/homebrew/opt/openssl@3/lib
+        OTHER_LDFLAGS:
+          - -lfreerdp-client3
+          - -lfreerdp3
+          - -lwinpr3
+          - -lcrypto

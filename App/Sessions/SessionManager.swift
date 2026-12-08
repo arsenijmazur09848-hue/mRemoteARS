@@ -58,7 +58,13 @@ final class SessionManager {
     }
 
     func title(of tab: SessionTab) -> String {
-        tab.title(nodeName: store.node(id: tab.nodeID)?.name)
+        tab.title(nodeName: node(for: tab)?.name)
+    }
+
+    /// The connection behind a tab: its own copy for a temporary tab, else the document's
+    /// (nil when it was deleted meanwhile).
+    func node(for tab: SessionTab) -> MRNGNode? {
+        tab.temporaryNode ?? store.node(id: tab.nodeID)
     }
 
     // MARK: - Opening
@@ -70,7 +76,7 @@ final class SessionManager {
         case .ssh:
             open(.ssh, node)
         case .rdp:
-            Alerts.info(L("Session.RDPLaterTitle"), L("Session.RDPLaterBody"))
+            open(.rdp, node)
         case .unsupported:
             Alerts.info(L("Session.UnsupportedTitle"), L("Session.UnsupportedBody", node.protocolType))
         }
@@ -103,6 +109,8 @@ final class SessionManager {
     private func start(_ tab: SessionTab, node: MRNGNode) {
         tab.isEnded = false
         tab.exitCode = nil
+        let token = UUID()
+        tab.runToken = token
         switch tab.kind {
         case .ssh, .sftp:
             let info = SSHLaunchInfo(kind: tab.kind, host: node.hostname, port: node.port,
@@ -110,17 +118,44 @@ final class SessionManager {
                                      hops: hops(for: node))
             tab.terminal = TerminalSession(launch: info,
                                            onTitle: { [weak self, weak tab] title in
-                                               guard let self, let tab, self.prefs.titleFromTerminal,
+                                               guard let self, let tab, tab.runToken == token,
+                                                     self.prefs.titleFromTerminal,
                                                      !title.isEmpty else { return }
                                                tab.customTitle = title
                                            },
                                            onExit: { [weak self, weak tab] code in
-                                               guard let self, let tab else { return }
+                                               guard let self, let tab, tab.runToken == token else { return }
                                                self.ended(tab, code: code)
                                            })
         case .rdp:
-            break // stage 3
+            let password = tab.isTemporary ? tab.temporaryPassword : store.password(for: node)
+            let gatewayPassword = tab.isTemporary ? "" : store.decrypt(node.gatewayEncryptedPassword)
+            let info = RDPLaunchInfo(node: node, password: password, gatewayPassword: gatewayPassword)
+            tab.rdp = RDPSession(launch: info,
+                                 onEnded: { [weak self, weak tab] in
+                                     guard let self, let tab, tab.runToken == token else { return }
+                                     self.ended(tab, code: nil)
+                                 },
+                                 onNeedsReconnect: { [weak self, weak tab] in
+                                     // Learned that the server needs the legacy graphics
+                                     // path: start over on it.
+                                     guard let self, let tab, tab.runToken == token else { return }
+                                     DispatchQueue.main.async { self.reconnect(tab) }
+                                 })
         }
+    }
+
+    /// A connection that is not in the document (an .rdp file or rdp:// link).
+    func openTemporary(_ node: MRNGNode, password: String) {
+        let tab = SessionTab(kind: .rdp, node: node, panel: node.panel.isEmpty ? "General" : node.panel,
+                             temporaryPassword: password)
+        start(tab, node: node)
+        tabs.append(tab)
+        select(tab)
+    }
+
+    func sendCtrlAltDel(_ tab: SessionTab) {
+        tab.rdp?.sendCtrlAltDel()
     }
 
     /// The jump hosts in front of `node`, outermost first, with their own passwords.
@@ -140,19 +175,20 @@ final class SessionManager {
     // MARK: - Tab actions
 
     func reconnect(_ tab: SessionTab) {
-        guard let node = store.node(id: tab.nodeID) else {
+        guard let node = node(for: tab) else {
             Alerts.info(L("Session.NodeGoneTitle"), L("Session.NodeGoneBody", tab.nameSnapshot))
             return
         }
-        tab.terminal?.terminate()
+        tab.terminate()
         start(tab, node: node)
         selectedPanel = tab.panel
         selectedTabID = tab.id
     }
 
     func duplicate(_ tab: SessionTab) {
-        guard let node = store.node(id: tab.nodeID) else { return }
-        let copy = SessionTab(kind: tab.kind, node: node, panel: tab.panel)
+        guard let node = node(for: tab) else { return }
+        let copy = SessionTab(kind: tab.kind, node: node, panel: tab.panel,
+                              temporaryPassword: tab.isTemporary ? tab.temporaryPassword : nil)
         start(copy, node: node)
         if let i = tabs.firstIndex(where: { $0 === tab }) { tabs.insert(copy, at: i + 1) } else { tabs.append(copy) }
         selectedTabID = copy.id
@@ -160,8 +196,7 @@ final class SessionManager {
     }
 
     func close(_ tab: SessionTab) {
-        tab.terminal?.terminate()
-        tab.terminal = nil
+        tab.terminate()
         guard let index = tabs.firstIndex(where: { $0 === tab }) else { return }
         tabs.remove(at: index)
         if selectedTabID == tab.id {
@@ -180,7 +215,7 @@ final class SessionManager {
     }
 
     func closeAll(persist: Bool = true) {
-        for tab in tabs { tab.terminal?.terminate(); tab.terminal = nil }
+        for tab in tabs { tab.terminate() }
         tabs.removeAll()
         selectedTabID = nil
         selectedPanel = nil
@@ -203,6 +238,7 @@ final class SessionManager {
     }
 
     func copyPassword(_ tab: SessionTab) {
+        if tab.isTemporary { Clipboard.copy(tab.temporaryPassword); return }
         guard let node = store.node(id: tab.nodeID) else { return }
         Clipboard.copy(store.password(for: node))
     }
@@ -266,8 +302,9 @@ final class SessionManager {
     private func persist() {
         guard let key = savedKey else { return }
         guard prefs.restoreSessions else { UserDefaults.standard.removeObject(forKey: key); return }
-        let items = tabs.map { Saved.Item(nodeID: $0.nodeID, kind: $0.kind) }
-        let state = Saved(items: items, selected: tabs.firstIndex { $0.id == selectedTabID })
+        let kept = tabs.filter { !$0.isTemporary }
+        let items = kept.map { Saved.Item(nodeID: $0.nodeID, kind: $0.kind) }
+        let state = Saved(items: items, selected: kept.firstIndex { $0.id == selectedTabID })
         if let data = try? JSONEncoder().encode(state) { UserDefaults.standard.set(data, forKey: key) }
     }
 
@@ -276,7 +313,8 @@ final class SessionManager {
               let data = UserDefaults.standard.data(forKey: key),
               let state = try? JSONDecoder().decode(Saved.self, from: data) else { return }
         for item in state.items {
-            guard let node = store.node(id: item.nodeID), node.kind == .ssh else { continue }
+            guard let node = store.node(id: item.nodeID), node.kind != .unsupported,
+                  item.kind == .rdp ? node.kind == .rdp : node.kind == .ssh else { continue }
             open(item.kind, node, select: false)
         }
         if let i = state.selected, tabs.indices.contains(i) { select(tabs[i]) } else if let first = tabs.first { select(first) }

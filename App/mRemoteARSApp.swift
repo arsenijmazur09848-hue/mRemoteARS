@@ -18,8 +18,13 @@ struct MRemoteARSApp: App {
         // The tree registers for document events before the sessions, so a newly opened
         // file has its sidebar ready before its tabs are restored.
         _tree = State(initialValue: ConnectionTree(store: store))
-        _sessions = State(initialValue: SessionManager(store: store))
+        let sessions = SessionManager(store: store)
+        _sessions = State(initialValue: sessions)
         AppDelegate.store = store
+        RDPLinks.sessions = sessions
+        // OpenSSL's legacy provider (MD4) for NTLM against non-domain Windows hosts.
+        RDPClient.initCrypto()
+        KeyboardLayoutID.startWatching()
     }
 
     var body: some Scene {
@@ -27,6 +32,7 @@ struct MRemoteARSApp: App {
         // and the last save would win.
         Window("mRemoteARS", id: "main") {
             MainWindow()
+                .onOpenURL { RDPLinks.open([$0]) }
                 .environment(store)
                 .environment(tree)
                 .environment(sessions)
@@ -53,6 +59,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    /// .rdp files from the Finder and rdp:// links.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        MainActor.assumeIsolated { RDPLinks.open(urls) }
+    }
 }
 
 // MARK: - Menu
@@ -105,6 +116,8 @@ struct AppCommands: Commands {
                 .disabled(sessions.selectedTab == nil)
             Button(L("Session.Rename")) { if let tab = sessions.selectedTab { sessions.rename(tab) } }
                 .disabled(sessions.selectedTab == nil)
+            Button(L("Session.CtrlAltDel")) { if let tab = sessions.selectedTab { sessions.sendCtrlAltDel(tab) } }
+                .disabled(sessions.selectedTab?.kind != .rdp)
             Divider()
             Button(L("Menu.NextTab")) { sessions.selectAdjacent(1) }
                 .keyboardShortcut("]", modifiers: [.command, .shift])

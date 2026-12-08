@@ -3,6 +3,7 @@
 // See LICENSE for full text.
 
 import SwiftUI
+import AppKit
 
 struct SettingsView: View {
     @Environment(Preferences.self) private var prefs
@@ -43,6 +44,33 @@ struct SettingsView: View {
                 }
                 Toggle(L("Settings.CopyOnSelect"), isOn: $prefs.copyOnSelect)
                 Toggle(L("Settings.OptionAsMeta"), isOn: $prefs.optionAsMeta)
+            }
+            Section(L("Settings.RDP")) {
+                Picker(L("Settings.CommandAsCtrl"), selection: $prefs.rdpCommandAsCtrl) {
+                    Text(L("Settings.CmdBoth")).tag("both")
+                    Text(L("Settings.CmdLeft")).tag("left")
+                    Text(L("Settings.CmdRight")).tag("right")
+                    Text(L("Settings.CmdNone")).tag("none")
+                }
+                Toggle(L("Settings.OptionAsAlt"), isOn: $prefs.rdpOptionAsAlt)
+                Toggle(L("Settings.Retina"), isOn: $prefs.rdpRetina)
+                LabeledContent(L("Settings.SharedFolder")) {
+                    HStack {
+                        Text(prefs.rdpSharedFolder.isEmpty ? "—" : (prefs.rdpSharedFolder as NSString).abbreviatingWithTildeInPath)
+                            .lineLimit(1).truncationMode(.middle)
+                            .foregroundStyle(.secondary)
+                        Button(L("Settings.Choose")) {
+                            let panel = NSOpenPanel()
+                            panel.canChooseDirectories = true
+                            panel.canChooseFiles = false
+                            if panel.runModal() == .OK, let url = panel.url { prefs.rdpSharedFolder = url.path }
+                        }
+                        if !prefs.rdpSharedFolder.isEmpty {
+                            Button(L("Settings.Clear")) { prefs.rdpSharedFolder = "" }
+                        }
+                    }
+                }
+                Text(L("Settings.SharedFolderHint")).font(.callout).foregroundStyle(.secondary)
             }
             Section(L("Settings.Saving")) {
                 Stepper(value: $prefs.autosaveMinutes, in: 0...120) {

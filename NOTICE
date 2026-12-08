@@ -9,8 +9,11 @@ This product is licensed under the GNU General Public License version 2 or
 
 Parts taken from mRemoteNXT (kept with their original copyright headers):
   Sources/MRCore/*  — confCons.xml model, parser, serializer, crypto, .rdp and Royal TS import
+  App/RDP/*         — FreeRDP client core (C / Objective-C) and Windows keyboard layout data
 
 Third-party software:
 1. mRemoteNG icon set — https://github.com/mRemoteNG/mRemoteNG — GNU GPL v2.0
-2. FreeRDP (from stage 3) — https://github.com/FreeRDP/FreeRDP — Apache License 2.0
-3. SwiftTerm (from stage 2) — https://github.com/migueldeicaza/SwiftTerm — MIT License
+2. FreeRDP — https://github.com/FreeRDP/FreeRDP — Apache License 2.0 (linked dynamically)
+3. SwiftTerm — https://github.com/migueldeicaza/SwiftTerm — MIT License
+4. Unicode CLDR release-43 keyboard data (App/RDP/WindowsLayouts.swift) —
+   https://github.com/unicode-org/cldr — Unicode License v3, Copyright (c) 1991-2023 Unicode, Inc.

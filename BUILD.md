@@ -2,11 +2,22 @@
 
 ## Once
 
+Homebrew first, if `brew` is not found (https://brew.sh):
+
 ```bash
-brew install xcodegen
+/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+echo 'eval "$(/opt/homebrew/bin/brew shellenv)"' >> ~/.zprofile
+eval "$(/opt/homebrew/bin/brew shellenv)"
 ```
 
-(From stage 3 on you'll also need `brew install freerdp`.)
+Then:
+
+```bash
+brew install xcodegen freerdp
+```
+
+`freerdp` provides FreeRDP 3 (`libfreerdp3`, `libfreerdp-client3`, `libwinpr3`) under
+`/opt/homebrew/opt/freerdp`; the paths are set in `project.yml`.
 
 ## Generate the project and build
 
@@ -27,3 +38,10 @@ swift test
 
 Checks that the demo file survives parse → save → parse unchanged, byte for byte, and
 that passwords encrypt and decrypt.
+
+## Known build issues
+
+- **`'freerdp/freerdp.h' file not found`** — `brew install freerdp`, then check
+  `ls /opt/homebrew/opt/freerdp/include/freerdp3/freerdp/freerdp.h`.
+- **`dylib built for newer macOS` warnings** — harmless: Homebrew builds for the latest macOS.
+- **Metal Toolchain not found** (Xcode 26) — `xcodebuild -downloadComponent MetalToolchain`.

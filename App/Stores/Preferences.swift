@@ -50,6 +50,17 @@ final class Preferences {
     /// PuTTY style: selecting text copies it, right click pastes.
     var copyOnSelect: Bool { didSet { defaults.set(copyOnSelect, forKey: Keys.copyOnSelect) } }
 
+    // MARK: RDP
+
+    /// Which Command key acts as Ctrl in RDP sessions: "both", "left", "right" or "none".
+    var rdpCommandAsCtrl: String { didSet { defaults.set(rdpCommandAsCtrl, forKey: Keys.rdpCommandAsCtrl) } }
+    /// Option sends Alt to Windows (otherwise Option only types layout characters).
+    var rdpOptionAsAlt: Bool { didSet { defaults.set(rdpOptionAsAlt, forKey: Keys.rdpOptionAsAlt) } }
+    /// Desktop in Retina pixels (sharp) instead of points (half the data, larger UI).
+    var rdpRetina: Bool { didSet { defaults.set(rdpRetina, forKey: Keys.rdpRetina) } }
+    /// Default folder shared with sessions whose connection has "Share a folder" on.
+    var rdpSharedFolder: String { didSet { defaults.set(rdpSharedFolder, forKey: Keys.rdpSharedFolder) } }
+
     func zoomTerminal(_ delta: Double) {
         terminalFontSize = min(32, max(8, terminalFontSize + delta))
     }
@@ -75,6 +86,10 @@ final class Preferences {
         static let scrollbackLines = "scrollbackLines"
         static let optionAsMeta = "optionAsMeta"
         static let copyOnSelect = "copyOnSelect"
+        static let rdpCommandAsCtrl = "rdpCommandAsCtrl"
+        static let rdpOptionAsAlt = "rdpOptionAsAlt"
+        static let rdpRetina = "rdpRetina"
+        static let rdpSharedFolder = "rdpSharedFolder"
     }
 
     private init() {
@@ -92,6 +107,10 @@ final class Preferences {
             Keys.scrollbackLines: 10_000,
             Keys.optionAsMeta: false,
             Keys.copyOnSelect: true,
+            Keys.rdpCommandAsCtrl: "both",
+            Keys.rdpOptionAsAlt: true,
+            Keys.rdpRetina: true,
+            Keys.rdpSharedFolder: "",
         ])
         showProtocol = defaults.bool(forKey: Keys.showProtocol)
         reopenLastFile = defaults.bool(forKey: Keys.reopenLastFile)
@@ -106,5 +125,9 @@ final class Preferences {
         scrollbackLines = defaults.integer(forKey: Keys.scrollbackLines)
         optionAsMeta = defaults.bool(forKey: Keys.optionAsMeta)
         copyOnSelect = defaults.bool(forKey: Keys.copyOnSelect)
+        rdpCommandAsCtrl = defaults.string(forKey: Keys.rdpCommandAsCtrl) ?? "both"
+        rdpOptionAsAlt = defaults.bool(forKey: Keys.rdpOptionAsAlt)
+        rdpRetina = defaults.bool(forKey: Keys.rdpRetina)
+        rdpSharedFolder = defaults.string(forKey: Keys.rdpSharedFolder) ?? ""
     }
 }

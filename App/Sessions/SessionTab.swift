@@ -32,12 +32,34 @@ final class SessionTab: Identifiable {
 
     /// The terminal for ssh/sftp tabs. Not observed: it is an AppKit object the tab owns.
     @ObservationIgnored var terminal: TerminalSession?
+    /// The desktop of an RDP tab.
+    @ObservationIgnored var rdp: RDPSession?
+    /// Changes on every (re)connect. Callbacks from a terminal or desktop that was replaced
+    /// carry the old value and are ignored — a hung-up ssh must not mark the new one ended.
+    @ObservationIgnored var runToken = UUID()
 
-    init(kind: Kind, node: MRNGNode, panel: String) {
+    /// Opened from an .rdp file or an rdp:// link: the connection is not in the document, so
+    /// the tab keeps it (and the password typed for it) itself and is never remembered.
+    let temporaryNode: MRNGNode?
+    let temporaryPassword: String
+
+    var isTemporary: Bool { temporaryNode != nil }
+
+    init(kind: Kind, node: MRNGNode, panel: String, temporaryPassword: String? = nil) {
         self.kind = kind
         self.nodeID = node.id
         self.panel = panel
         self.nameSnapshot = node.name
+        self.temporaryNode = temporaryPassword == nil ? nil : node
+        self.temporaryPassword = temporaryPassword ?? ""
+    }
+
+    /// Stop whatever runs in the tab.
+    func terminate() {
+        terminal?.terminate()
+        terminal = nil
+        rdp?.terminate()
+        rdp = nil
     }
 
     /// The title to show, given the connection's current name (nil if it was deleted).
@@ -73,4 +95,60 @@ struct SSHLaunchInfo {
     let user: String
     let password: String
     let hops: [JumpHop]
+}
+
+/// Everything needed to open an RDP desktop, resolved from the document at connect time.
+struct RDPLaunchInfo {
+    struct Gateway {
+        let host: String
+        let detect: Bool
+        let sameCredentials: Bool
+        let user: String
+        let domain: String
+        let password: String
+    }
+
+    let name: String
+    let host: String
+    let port: Int
+    let user: String
+    let domain: String
+    let password: String
+    /// mRemoteNG's Resolution: FitToWindow, SmartSize, Fullscreen or Res<W>x<H>.
+    let resolution: String
+    let automaticResize: Bool
+    /// Folder shared with the session as a drive; nil = nothing on this Mac is reachable.
+    let sharedFolder: String?
+    let gateway: Gateway?
+
+    @MainActor
+    init(node: MRNGNode, password: String, gatewayPassword: String) {
+        name = node.name
+        host = node.hostname
+        port = node.port
+        user = node.username
+        domain = node.domain
+        self.password = password
+        resolution = node.resolution
+        automaticResize = node.automaticResize
+        // The connection decides WHETHER a folder is shared (RedirectDiskDrives, inheritable);
+        // its own path wins, else the folder chosen in Settings.
+        if node.redirectDiskDrives {
+            let own = node.redirectDiskDrivesCustom
+            let fallback = Preferences.shared.rdpSharedFolder
+            let path = own.isEmpty ? fallback : own
+            sharedFolder = path.isEmpty ? nil : path
+        } else {
+            sharedFolder = nil
+        }
+        let usage = node.gatewayUsageMethod
+        if (usage == "Always" || usage == "Detect"), !node.gatewayHostname.isEmpty {
+            gateway = Gateway(host: node.gatewayHostname, detect: usage == "Detect",
+                              sameCredentials: node.gatewayUseConnectionCredentials != "No",
+                              user: node.gatewayUsername, domain: node.gatewayDomain,
+                              password: gatewayPassword)
+        } else {
+            gateway = nil
+        }
+    }
 }
