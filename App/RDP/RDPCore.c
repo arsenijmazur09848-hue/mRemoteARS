@@ -192,6 +192,8 @@ static const char *mrng_reason_key(UINT32 err) {
     case FREERDP_ERROR_CONNECT_FAILED:
     case FREERDP_ERROR_CONNECT_TRANSPORT_FAILED: return "RDP.Reason.Unreachable";
     case FREERDP_ERROR_TLS_CONNECT_FAILED: return "RDP.Reason.TLS";
+    // Only reached when the tab was not closed: FreeRDP wanted credentials it did not have.
+    case FREERDP_ERROR_CONNECT_CANCELLED: return "RDP.Reason.NoCredentials";
     default: return NULL;
     }
 }
@@ -722,6 +724,16 @@ static void *thread_proc(void *arg) {
     return NULL;
 }
 
+// FreeRDP's default asks for missing credentials on stdin ("Username:"), which in an app
+// means the connection hangs until the tab is closed. The app asks for a missing password
+// before connecting; anything FreeRDP still finds missing ends the attempt at once.
+static BOOL mrng_authenticate_ex(freerdp *instance, char **username, char **password,
+                                 char **domain, rdp_auth_reason reason) {
+    (void)instance; (void)username; (void)password; (void)domain;
+    WLog_INFO("com.mrng.core", "credentials requested (reason %d) - none to give, cancelling", (int)reason);
+    return FALSE;
+}
+
 static BOOL mrng_client_global_init(void) { return TRUE; }
 static void mrng_client_global_uninit(void) {}
 
@@ -734,6 +746,7 @@ static BOOL mrng_client_new(freerdp *instance, rdpContext *context) {
     instance->VerifyChangedCertificateEx = mrng_verify_changed_cert_ex;
     instance->PresentGatewayMessage = mrng_present_gateway_message;
     instance->RetryDialog = mrng_retry_dialog;
+    instance->AuthenticateEx = mrng_authenticate_ex;
     PubSub_SubscribeChannelConnected(context->pubSub, on_channel_connected);
     PubSub_SubscribeChannelDisconnected(context->pubSub, on_channel_disconnected);
     return TRUE;

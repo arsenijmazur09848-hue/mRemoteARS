@@ -55,6 +55,11 @@ final class ARSRDPView: NSView, RDPClientDelegate {
     private var statusLayer: CATextLayer?
     private var noticeLayer: CALayer?
     private var pendingNotice: String?
+    /// Gives up on a server that never answers: FreeRDP waits forever for the reply to its
+    /// connection request when the port is forwarded to a machine that is off.
+    private var connectWatchdog: DispatchWorkItem?
+    private var timedOut = false
+    private static let connectTimeout: TimeInterval = 30
 
     // Modifiers as the server last heard them (Command can stand in for Ctrl, Option can be
     // kept away from Alt, so they are not the Mac's flags one to one).
@@ -89,6 +94,8 @@ final class ARSRDPView: NSView, RDPClientDelegate {
     deinit { client?.stop() }
 
     func stop() {
+        connectWatchdog?.cancel()
+        connectWatchdog = nil
         client?.stop()
         client = nil
     }
@@ -177,6 +184,22 @@ final class ARSRDPView: NSView, RDPClientDelegate {
         }
         client = c
         c.start()
+        armWatchdog()
+    }
+
+    private func armWatchdog() {
+        connectWatchdog?.cancel()
+        timedOut = false
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.timedOut = true
+            self.client?.stop()
+            self.client = nil
+            self.showStatus(L("RDP.Reason.Timeout", self.launch.host, Int(Self.connectTimeout)))
+            self.onEnded?()
+        }
+        connectWatchdog = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.connectTimeout, execute: work)
     }
 
     /// "DOMAIN\user" in the user field, when the domain field is empty.
@@ -282,6 +305,8 @@ final class ARSRDPView: NSView, RDPClientDelegate {
     // MARK: - RDPClientDelegate
 
     func rdpClient(_ client: RDPClient, didConnectWithWidth width: Int32, height: Int32) {
+        connectWatchdog?.cancel()
+        connectWatchdog = nil
         desktop = CGSize(width: Int(width), height: Int(height))
     }
 
@@ -312,6 +337,8 @@ final class ARSRDPView: NSView, RDPClientDelegate {
 
     func rdpClient(_ client: RDPClient, gatewayMessage message: String,
                    consentRequired: Bool, reply: @escaping (Bool) -> Void) {
+        // The server answered; the user may take their time reading this.
+        connectWatchdog?.cancel()
         let alert = NSAlert()
         alert.messageText = L("RDP.GatewayMessage", launch.name)
         alert.informativeText = message
@@ -338,6 +365,10 @@ final class ARSRDPView: NSView, RDPClientDelegate {
     }
 
     func rdpClient(_ client: RDPClient, didDisconnectWithError error: String?, reason: String?) {
+        connectWatchdog?.cancel()
+        connectWatchdog = nil
+        // The watchdog already said why and ended the tab.
+        if timedOut { return }
         // `reason` is a key such as "RDP.Reason.AuthFailed"; FreeRDP's own wording goes under it.
         if let reason {
             let text = NSLocalizedString(reason, comment: "")

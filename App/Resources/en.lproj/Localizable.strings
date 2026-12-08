@@ -113,6 +113,8 @@
 "Node.CopyName" = "%@ copy";
 "Node.NewConnection" = "New Connection";
 "Node.NewFolder" = "New Folder";
+"Password.AskTitle" = "Password for “%@”";
+"Password.Save" = "Save in the connections file";
 "RDP.Connecting" = "Connecting to %@…";
 "RDP.Disconnected" = "Disconnected.";
 "RDP.GatewayAccept" = "Accept";
@@ -131,11 +133,13 @@
 "RDP.Reason.IdleTimeout" = "The server ended the session after it sat idle for the time its policy allows.";
 "RDP.Reason.LoggedOffByAdmin" = "You were signed out of Windows from the server, by an administrator or a management tool.";
 "RDP.Reason.LogonTimeout" = "The server gave up waiting for the sign-in to finish.";
+"RDP.Reason.NoCredentials" = "FreeRDP needed a user name or password it did not have.";
 "RDP.Reason.NoRights" = "This account is not allowed to sign in through Remote Desktop on that computer.";
 "RDP.Reason.PasswordExpired" = "The password has expired and has to be changed before signing in.";
 "RDP.Reason.SignedOut" = "You signed out of Windows.";
 "RDP.Reason.TLS" = "The secure connection to the computer could not be set up.";
 "RDP.Reason.TakenOver" = "Someone else connected to this Windows session, so it moved to them.";
+"RDP.Reason.Timeout" = "No answer from %@ within %ld seconds. The computer may be off, or the address or port may be wrong.";
 "RDP.Reason.Unreachable" = "The computer did not answer on its Remote Desktop port — it is off, or a firewall is in the way.";
 "RDP.Reconnecting" = "Connection to %@ lost — reconnecting…";
 "RDP.ReconnectingAttempt" = "Reconnecting to %@ (attempt %ld)…";

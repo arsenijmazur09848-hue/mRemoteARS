@@ -145,7 +145,17 @@ final class SessionManager {
                                                self.ended(tab, code: code)
                                            })
         case .rdp:
-            let password = tab.isTemporary ? tab.temporaryPassword : store.password(for: node)
+            var password = tab.isTemporary ? tab.temporaryPassword : store.password(for: node)
+            NSLog("[mRemoteARS] RDP %@: user %ld chars, domain %ld chars, stored password %@, decrypted %ld chars",
+                  node.hostname, node.username.count, node.domain.count,
+                  node.encryptedPassword.isEmpty ? "none" : "present", password.count)
+            if password.isEmpty {
+                guard let typed = askPassword(for: node, allowSave: !tab.isTemporary) else {
+                    tab.isEnded = true
+                    return
+                }
+                password = typed
+            }
             let gatewayPassword = tab.isTemporary ? "" : store.decrypt(node.gatewayEncryptedPassword)
             let info = RDPLaunchInfo(node: node, password: password, gatewayPassword: gatewayPassword)
             tab.rdp = RDPSession(launch: info,
@@ -160,6 +170,30 @@ final class SessionManager {
                                      DispatchQueue.main.async { self.reconnect(tab) }
                                  })
         }
+    }
+
+    /// Asks for a password the connection doesn't have. With "save" ticked it is encrypted
+    /// into the document (saved with the file); otherwise it is used for this session only.
+    private func askPassword(for node: MRNGNode, allowSave: Bool) -> String? {
+        let alert = NSAlert()
+        alert.messageText = L("Password.AskTitle", node.name)
+        let user = node.domain.isEmpty ? node.username : node.domain + "\\" + node.username
+        alert.informativeText = user.isEmpty ? node.hostname : "\(user) @ \(node.hostname)"
+        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        let save = NSButton(checkboxWithTitle: L("Password.Save"), target: nil, action: nil)
+        save.state = .off
+        let stack = NSStackView(views: allowSave ? [field, save] : [field])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 8
+        stack.frame = NSRect(x: 0, y: 0, width: 260, height: allowSave ? 52 : 24)
+        alert.accessoryView = stack
+        alert.addButton(withTitle: L("Detail.Connect"))
+        alert.addButton(withTitle: L("Common.Cancel"))
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn, !field.stringValue.isEmpty else { return nil }
+        if allowSave, save.state == .on { store.setPassword(field.stringValue, for: node) }
+        return field.stringValue
     }
 
     /// Run an External Tool against a connection, in a terminal tab.

@@ -361,6 +361,15 @@ final class DocumentStore {
 
     func password(for node: MRNGNode) -> String { decrypt(node.encryptedPassword) }
 
+    /// Store a password on the node itself (not inherited), encrypted with the file's key.
+    func setPassword(_ plain: String, for node: MRNGNode) {
+        guard let sealed = encrypt(plain) else { return }
+        var attrs = node.attributes
+        attrs["Password"] = sealed
+        attrs["InheritPassword"] = "false"
+        apply(attributes: attrs, to: node)
+    }
+
     /// Try to unlock with `candidate`. False if it is the wrong passphrase.
     @discardableResult
     func unlock(with candidate: String, remember: Bool) -> Bool {
