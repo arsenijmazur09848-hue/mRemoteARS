@@ -31,6 +31,8 @@ final class SessionTab: Identifiable {
     /// The process ended (logout, network drop, failed login). The output stays on screen.
     var isEnded = false
     var exitCode: Int32?
+    /// Shown in a window of its own instead of the main window's tab bar.
+    var isDetached = false
 
     /// The terminal for ssh/sftp tabs. Not observed: it is an AppKit object the tab owns.
     @ObservationIgnored var terminal: TerminalSession?

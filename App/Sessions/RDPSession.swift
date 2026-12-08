@@ -496,7 +496,7 @@ final class ARSRDPView: NSView, RDPClientDelegate {
     /// Key equivalents reach the view before the menu bar. With Command acting as Ctrl, the
     /// session takes them (⌘C ⌘V ⌘Z ⌘N ⌘R … become Ctrl shortcuts in Windows), except the
     /// few that must stay with the Mac: quit, close tab, hide, minimize, settings, switch
-    /// window, and ⌘⇧[ / ⌘⇧] to change tabs.
+    /// window, ⌘⇧[ / ⌘⇧] to change tabs, ⌘⇧F full screen, ⌘⇧D separate window, ⌃⌘F.
     override func performKeyEquivalent(with e: NSEvent) -> Bool {
         guard e.type == .keyDown, window?.firstResponder === self, commandIsCtrl(e.modifierFlags)
         else { return super.performKeyEquivalent(with: e) }
@@ -505,7 +505,10 @@ final class ARSRDPView: NSView, RDPClientDelegate {
         if mods == .command, ["q", "w", "h", "m", "`", ","].contains(ch) {
             return super.performKeyEquivalent(with: e)
         }
-        if mods == [.command, .shift], ["[", "]", "{", "}"].contains(ch) {
+        if mods == [.command, .shift], ["[", "]", "{", "}", "f", "d"].contains(ch) {
+            return super.performKeyEquivalent(with: e)
+        }
+        if mods == [.command, .control], ch == "f" {   // the system's full-screen shortcut
             return super.performKeyEquivalent(with: e)
         }
         handleKey(e, down: true)   // the release arrives as a normal keyUp

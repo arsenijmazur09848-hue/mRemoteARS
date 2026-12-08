@@ -96,6 +96,7 @@
 "Menu.Duplicate" = "Дублировать";
 "Menu.Edit" = "Изменить…";
 "Menu.ExpandAll" = "Развернуть все";
+"Menu.FullScreen" = "Сеанс на весь экран";
 "Menu.ImportRDP" = "Импорт .rdp-файлов…";
 "Menu.ImportRoyal" = "Импорт документа Royal TS…";
 "Menu.MoveToTop" = "Переместить на верхний уровень";
@@ -149,8 +150,10 @@
 "RDPOpen.NotSaved" = "Это подключение не сохраняется в файле, пароль используется только для этого сеанса.";
 "RDPOpen.Title" = "Подключиться к %@";
 "RDPOpen.Unreadable" = "Не удалось прочитать «%@».";
+"Session.Attach" = "Вернуть во вкладку";
 "Session.Close" = "Закрыть вкладку";
 "Session.CtrlAltDel" = "Отправить Ctrl+Alt+Del";
+"Session.Detach" = "Открыть в отдельном окне";
 "Session.Duplicate" = "Дублировать вкладку";
 "Session.Ended" = "Соединение закрыто";
 "Session.EndedCode" = "Соединение закрыто (код %ld)";

@@ -10,13 +10,15 @@ struct MainWindow: View {
     @Environment(DocumentStore.self) private var store
     @Environment(ConnectionTree.self) private var tree
     @Environment(Preferences.self) private var prefs
+    @Environment(SessionManager.self) private var sessions
     @State private var started = false
+    @State private var columns: NavigationSplitViewVisibility = .all
 
     var body: some View {
         @Bindable var tree = tree
         Group {
             if store.doc != nil {
-                NavigationSplitView {
+                NavigationSplitView(columnVisibility: $columns) {
                     SidebarView()
                         .navigationSplitViewColumnWidth(min: 220, ideal: 290, max: 520)
                 } detail: {
@@ -39,7 +41,10 @@ struct MainWindow: View {
             }
         }
         .navigationTitle(store.fileName.isEmpty ? "mRemoteARS" : store.fileName)
-        .background(WindowCloseGuard(store: store, isDirty: store.isDirty, fileURL: store.fileURL))
+        .background(WindowCloseGuard(store: store, sessions: sessions, isDirty: store.isDirty, fileURL: store.fileURL))
+        .onChange(of: sessions.sessionFullScreen) { _, full in
+            withAnimation { columns = full ? .detailOnly : .all }
+        }
         .sheet(item: $tree.editing) { request in
             if let node = store.node(id: request.id) {
                 ConnectionEditor(node: node, store: store)
@@ -96,12 +101,14 @@ struct WelcomeView: View {
 /// "edited" dot in the close button.
 struct WindowCloseGuard: NSViewRepresentable {
     let store: DocumentStore
+    let sessions: SessionManager
     let isDirty: Bool
     let fileURL: URL?
 
     func makeNSView(context: Context) -> GuardView {
         let v = GuardView()
         v.store = store
+        v.sessions = sessions
         return v
     }
 
@@ -114,7 +121,13 @@ struct WindowCloseGuard: NSViewRepresentable {
 
     final class GuardView: NSView {
         weak var store: DocumentStore?
+        weak var sessions: SessionManager?
         private var proxy: CloseProxy?
+        private var fullScreenObserver: NSObjectProtocol?
+
+        deinit {
+            if let o = fullScreenObserver { NotificationCenter.default.removeObserver(o) }
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -122,7 +135,16 @@ struct WindowCloseGuard: NSViewRepresentable {
         }
 
         func install() {
-            guard let window, !(window.delegate is CloseProxy) else { return }
+            guard let window else { return }
+            if sessions?.mainWindow !== window {
+                sessions?.mainWindow = window
+                if let o = fullScreenObserver { NotificationCenter.default.removeObserver(o) }
+                fullScreenObserver = NotificationCenter.default.addObserver(
+                    forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) { [weak self] _ in
+                        MainActor.assumeIsolated { self?.sessions?.mainWindowExitedFullScreen() }
+                    }
+            }
+            guard !(window.delegate is CloseProxy) else { return }
             let p = CloseProxy(original: window.delegate, store: store)
             proxy = p
             window.delegate = p

@@ -41,6 +41,16 @@ struct MRemoteARSApp: App {
         .defaultSize(width: 1100, height: 720)
         .commands { AppCommands(store: store, tree: tree, sessions: sessions) }
 
+        // A tab taken out of the main window.
+        WindowGroup(id: "session", for: UUID.self) { $tabID in
+            SessionWindow(tabID: tabID)
+                .environment(store)
+                .environment(tree)
+                .environment(sessions)
+                .environment(Preferences.shared)
+        }
+        .defaultSize(width: 1100, height: 720)
+
         Settings {
             SettingsView()
                 .environment(Preferences.shared)
@@ -72,6 +82,7 @@ struct AppCommands: Commands {
     let store: DocumentStore
     let tree: ConnectionTree
     let sessions: SessionManager
+    @Environment(\.openWindow) private var openWindow
     private var prefs: Preferences { Preferences.shared }
 
     var body: some Commands {
@@ -87,7 +98,9 @@ struct AppCommands: Commands {
         CommandGroup(replacing: .saveItem) {
             // ⌘W closes the tab on screen; with no tab, the window.
             Button(sessions.selectedTab != nil ? L("Menu.CloseTab") : L("Menu.CloseWindow")) {
-                if sessions.selectedTab != nil, NSApp.keyWindow?.identifier?.rawValue.hasPrefix("main") ?? true {
+                // Only the main window's ⌘W closes a tab; in a session window or Settings it
+                // closes that window (a session window's close ends its own session).
+                if sessions.selectedTab != nil, NSApp.keyWindow == nil || NSApp.keyWindow === sessions.mainWindow {
                     sessions.closeSelected()
                 } else {
                     NSApp.keyWindow?.performClose(nil)
@@ -110,6 +123,17 @@ struct AppCommands: Commands {
                 .disabled(tree.selectedNode?.isContainer ?? true)
             Button(L("Session.OpenSFTP")) { if let node = tree.selectedNode { sessions.openSFTP(node) } }
                 .disabled(tree.selectedNode?.kind != .ssh)
+            Divider()
+            Button(L("Session.Detach")) {
+                if let tab = sessions.selectedTab {
+                    sessions.detach(tab)
+                    openWindow(id: "session", value: tab.id)
+                }
+            }
+            .keyboardShortcut("d", modifiers: [.command, .shift])
+            .disabled(sessions.selectedTab == nil)
+            Button(L("Menu.FullScreen")) { sessions.toggleFullScreen() }
+                .keyboardShortcut("f", modifiers: [.command, .shift])
             Divider()
             Button(L("Session.Reconnect")) { if let tab = sessions.selectedTab { sessions.reconnect(tab) } }
                 .keyboardShortcut("r")

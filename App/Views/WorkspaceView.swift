@@ -12,12 +12,14 @@ struct WorkspaceView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if sessions.panels.count > 1 {
-                PanelBar()
+            if !sessions.sessionFullScreen {
+                if sessions.panels.count > 1 {
+                    PanelBar()
+                    Divider()
+                }
+                TabBar()
                 Divider()
             }
-            TabBar()
-            Divider()
             if let tab = sessions.selectedTab {
                 SessionContent(tab: tab)
                     .id(tab.id)
@@ -87,6 +89,7 @@ private struct TabItem: View {
     @Environment(SessionManager.self) private var sessions
     @Environment(DocumentStore.self) private var store
     @Environment(ConnectionTree.self) private var tree
+    @Environment(\.openWindow) private var openWindow
     let tab: SessionTab
     let isSelected: Bool
     @State private var hovering = false
@@ -125,6 +128,11 @@ private struct TabItem: View {
             return true
         }
         .contextMenu {
+            Button(L("Session.Detach")) {
+                sessions.detach(tab)
+                openWindow(id: "session", value: tab.id)
+            }
+            Divider()
             Button(L("Session.Reconnect")) { sessions.reconnect(tab) }
             Button(L("Session.Duplicate")) { sessions.duplicate(tab) }
             Button(L("Session.Rename")) { sessions.rename(tab) }
@@ -152,7 +160,7 @@ private struct TabItem: View {
 
 // MARK: - Session content
 
-private struct SessionContent: View {
+struct SessionContent: View {
     @Environment(SessionManager.self) private var sessions
     @Environment(Preferences.self) private var prefs
     let tab: SessionTab
@@ -236,6 +244,66 @@ struct SessionViewHost: NSViewRepresentable {
         DispatchQueue.main.async {
             guard let window = view.window, !(window.firstResponder is NSText) else { return }
             window.makeFirstResponder(view)
+        }
+    }
+}
+
+// MARK: - Separate session window
+
+/// A tab in a window of its own. The session is the same object as in the tab bar — only
+/// its view moved — so it keeps running through the move in either direction.
+///
+/// Closing the window ends the session, like closing its tab; "Back to Tab" returns it to
+/// the main window instead.
+struct SessionWindow: View {
+    let tabID: UUID?
+    @Environment(SessionManager.self) private var sessions
+    @Environment(DocumentStore.self) private var store
+    @Environment(\.dismiss) private var dismiss
+
+    /// The tab this window shows while it is detached; nil once it went back or closed
+    /// (and for a window macOS restores at launch for a tab that no longer exists).
+    private var tab: SessionTab? {
+        guard let tabID, let t = sessions.tab(id: tabID), t.isDetached else { return nil }
+        return t
+    }
+
+    var body: some View {
+        // The revision keeps the title in step with a renamed connection.
+        let _ = store.revision
+        if let tab {
+            SessionContent(tab: tab)
+                .frame(minWidth: 480, minHeight: 320)
+                .navigationTitle(sessions.title(of: tab))
+                .toolbar {
+                    ToolbarItemGroup(placement: .primaryAction) {
+                        if tab.kind == .rdp {
+                            Button { sessions.sendCtrlAltDel(tab) } label: {
+                                Label(L("Session.CtrlAltDel"), systemImage: "command")
+                            }
+                            .help(L("Session.CtrlAltDel"))
+                        }
+                        Button { sessions.reconnect(tab) } label: {
+                            Label(L("Session.Reconnect"), systemImage: "arrow.clockwise")
+                        }
+                        .help(L("Session.Reconnect"))
+                        Button {
+                            sessions.attach(tab)
+                            dismiss()
+                        } label: {
+                            Label(L("Session.Attach"), systemImage: "rectangle.stack")
+                        }
+                        .help(L("Session.Attach"))
+                    }
+                }
+                .onDisappear {
+                    // Still detached when the window goes away = the user closed it.
+                    if let t = sessions.tab(id: tab.id), t.isDetached { sessions.close(t) }
+                }
+        } else {
+            Color.clear
+                .frame(width: 1, height: 1)
+                .onAppear { dismiss() }
         }
     }
 }

@@ -21,6 +21,11 @@ final class SessionManager {
         }
     }
     private(set) var selectedPanel: String?
+    /// The main window is in full screen showing only the session (no sidebar, no tab bar).
+    private(set) var sessionFullScreen = false
+
+    /// The main window, for full screen. Set by the window itself.
+    @ObservationIgnored weak var mainWindow: NSWindow?
 
     @ObservationIgnored private var lastSelectedByPanel: [String: UUID] = [:]
     @ObservationIgnored private var persistTask: Task<Void, Never>?
@@ -42,15 +47,21 @@ final class SessionManager {
 
     // MARK: - Queries
 
-    var selectedTab: SessionTab? { tabs.first { $0.id == selectedTabID } }
+    /// The tab on screen in the main window (detached tabs are in their own windows).
+    var selectedTab: SessionTab? { tabs.first { $0.id == selectedTabID && !$0.isDetached } }
+
+    /// Tabs shown in the main window's tab bars.
+    var dockedTabs: [SessionTab] { tabs.filter { !$0.isDetached } }
+
+    func tab(id: UUID) -> SessionTab? { tabs.first { $0.id == id } }
 
     /// Panels in the order their first tab was opened.
     var panels: [String] {
         var seen = Set<String>()
-        return tabs.compactMap { seen.insert($0.panel).inserted ? $0.panel : nil }
+        return dockedTabs.compactMap { seen.insert($0.panel).inserted ? $0.panel : nil }
     }
 
-    func tabs(in panel: String?) -> [SessionTab] { tabs.filter { $0.panel == panel } }
+    func tabs(in panel: String?) -> [SessionTab] { dockedTabs.filter { $0.panel == panel } }
 
     /// Ids of connections with a live tab, for the sidebar's badge.
     var connectedNodeIDs: Set<String> {
@@ -275,6 +286,56 @@ final class SessionManager {
         if let tab = selectedTab { close(tab) }
     }
 
+    // MARK: - Separate windows and full screen
+
+    /// Take a tab out of the main window; the caller opens its window. The session keeps
+    /// running: only its view moves.
+    func detach(_ tab: SessionTab) {
+        guard tabs.contains(where: { $0 === tab }), !tab.isDetached else { return }
+        let wasSelected = selectedTabID == tab.id
+        tab.isDetached = true
+        if wasSelected {
+            let next = tabs(in: tab.panel).first ?? dockedTabs.first
+            selectedPanel = next?.panel
+            selectedTabID = next?.id
+        }
+        if dockedTabs.isEmpty, sessionFullScreen { toggleFullScreen() }
+    }
+
+    /// Back into the main window's tab bar, selected.
+    func attach(_ tab: SessionTab) {
+        guard tab.isDetached else { return }
+        tab.isDetached = false
+        select(tab)
+        mainWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    /// Full screen for whatever window is in front: the main window shows just the session
+    /// (sidebar and tab bars hidden, ⌘⇧[ ⌘⇧] still switch tabs); a session window simply
+    /// goes full screen.
+    func toggleFullScreen() {
+        guard let main = mainWindow else { NSApp.keyWindow?.toggleFullScreen(nil); return }
+        if let key = NSApp.keyWindow, key !== main {
+            key.toggleFullScreen(nil)
+            return
+        }
+        if main.styleMask.contains(.fullScreen) {
+            main.toggleFullScreen(nil)          // the exit notification resets the rest
+        } else {
+            guard selectedTab != nil else { main.toggleFullScreen(nil); return }
+            sessionFullScreen = true
+            main.toolbar?.isVisible = false
+            main.toggleFullScreen(nil)
+        }
+    }
+
+    /// The main window left full screen, by any means (menu, green button, Esc).
+    func mainWindowExitedFullScreen() {
+        guard sessionFullScreen else { return }
+        sessionFullScreen = false
+        mainWindow?.toolbar?.isVisible = true
+    }
+
     func closeAll(persist: Bool = true) {
         for tab in tabs { tab.terminate() }
         tabs.removeAll()
@@ -333,6 +394,7 @@ final class SessionManager {
 
     /// Next / previous tab across all panels, in the order the bars show them.
     func selectAdjacent(_ delta: Int) {
+        // Over the main window's tabs only.
         let ordered = panels.flatMap { tabs(in: $0) }
         guard !ordered.isEmpty else { return }
         let current = ordered.firstIndex { $0.id == selectedTabID } ?? (delta > 0 ? -1 : 0)
