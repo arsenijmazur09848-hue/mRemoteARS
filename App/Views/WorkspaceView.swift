@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// mRemoteARS — Copyright (c) 2026 Arsenij Mazur
+// See LICENSE for full text.
+
+import SwiftUI
+import AppKit
+import MRCore
+
+/// Panels, tabs and the session on screen.
+struct WorkspaceView: View {
+    @Environment(SessionManager.self) private var sessions
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if sessions.panels.count > 1 {
+                PanelBar()
+                Divider()
+            }
+            TabBar()
+            Divider()
+            if let tab = sessions.selectedTab {
+                SessionContent(tab: tab)
+                    .id(tab.id)
+            } else {
+                Color.clear
+            }
+        }
+    }
+}
+
+// MARK: - Panels
+
+private struct PanelBar: View {
+    @Environment(SessionManager.self) private var sessions
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(sessions.panels, id: \.self) { panel in
+                    let selected = panel == sessions.selectedPanel
+                    Button { sessions.selectPanel(panel) } label: {
+                        HStack(spacing: 6) {
+                            Text(panel).fontWeight(selected ? .semibold : .regular)
+                            Text("\(sessions.tabs(in: panel).count)")
+                                .font(.caption2.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.horizontal, 10).padding(.vertical, 4)
+                        .background(selected ? Color.accentColor.opacity(0.22) : .clear,
+                                    in: RoundedRectangle(cornerRadius: 6))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 8).padding(.vertical, 3)
+        }
+        .background(.bar)
+    }
+}
+
+// MARK: - Tabs
+
+private struct TabBar: View {
+    @Environment(SessionManager.self) private var sessions
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 2) {
+                    ForEach(sessions.tabs(in: sessions.selectedPanel)) { tab in
+                        TabItem(tab: tab, isSelected: tab.id == sessions.selectedTabID)
+                            .id(tab.id)
+                    }
+                }
+                .padding(.horizontal, 6).padding(.vertical, 4)
+            }
+            .onChange(of: sessions.selectedTabID) { _, id in
+                if let id { withAnimation { proxy.scrollTo(id, anchor: .center) } }
+            }
+        }
+        .background(.bar)
+    }
+}
+
+private struct TabItem: View {
+    @Environment(SessionManager.self) private var sessions
+    @Environment(DocumentStore.self) private var store
+    @Environment(ConnectionTree.self) private var tree
+    let tab: SessionTab
+    let isSelected: Bool
+    @State private var hovering = false
+
+    var body: some View {
+        // The revision makes the title follow a rename of the connection.
+        let _ = store.revision
+        let node = store.node(id: tab.nodeID)
+        HStack(spacing: 6) {
+            NodeIcon(isContainer: false, icon: node?.icon ?? "", kind: node?.kind ?? .ssh)
+                .frame(width: 14, height: 14)
+                .opacity(tab.isEnded ? 0.4 : 1)
+            Text(sessions.title(of: tab))
+                .lineLimit(1)
+                .italic(tab.isEnded)
+                .foregroundStyle(tab.isEnded ? .secondary : .primary)
+            Button { sessions.close(tab) } label: {
+                Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .opacity(hovering || isSelected ? 1 : 0.35)
+            .help(L("Session.Close"))
+        }
+        .padding(.horizontal, 10).padding(.vertical, 5)
+        .frame(maxWidth: 240)
+        .background(isSelected ? Color.accentColor.opacity(0.22) : (hovering ? Color.primary.opacity(0.06) : .clear),
+                    in: RoundedRectangle(cornerRadius: 6))
+        .contentShape(Rectangle())
+        .onHover { hovering = $0 }
+        .onTapGesture { sessions.select(tab) }
+        .draggable(tab.id.uuidString)
+        .dropDestination(for: String.self) { items, _ in
+            guard let raw = items.first, let id = UUID(uuidString: raw) else { return false }
+            sessions.move(id, before: tab)
+            return true
+        }
+        .contextMenu {
+            Button(L("Session.Reconnect")) { sessions.reconnect(tab) }
+            Button(L("Session.Duplicate")) { sessions.duplicate(tab) }
+            Button(L("Session.Rename")) { sessions.rename(tab) }
+            Divider()
+            if let node {
+                Button(L("Session.Reveal")) { tree.reveal(node) }
+                Button(L("Menu.Edit")) { tree.reveal(node); tree.editSelected() }
+                if node.kind == .ssh && tab.kind == .ssh {
+                    Button(L("Session.OpenSFTP")) { sessions.openSFTP(node) }
+                }
+                if !node.encryptedPassword.isEmpty && store.lockedURL == nil {
+                    Button(L("Detail.CopyPassword")) { sessions.copyPassword(tab) }
+                }
+                Divider()
+            }
+            Button(L("Session.Close")) { sessions.close(tab) }
+        }
+    }
+}
+
+// MARK: - Session content
+
+private struct SessionContent: View {
+    @Environment(SessionManager.self) private var sessions
+    @Environment(Preferences.self) private var prefs
+    let tab: SessionTab
+
+    var body: some View {
+        // isEnded is read here on purpose: a reconnect swaps tab.terminal (not observed)
+        // and flips isEnded, which brings this body back with the new terminal.
+        let ended = tab.isEnded
+        switch tab.kind {
+        case .ssh, .sftp:
+            if let terminal = tab.terminal {
+                TerminalHost(session: terminal,
+                             fontSize: prefs.terminalFontSize, theme: prefs.terminalTheme,
+                             scrollback: prefs.scrollbackLines, optionAsMeta: prefs.optionAsMeta,
+                             copyOnSelect: prefs.copyOnSelect)
+                    .overlay(alignment: .top) {
+                        if ended { EndedBanner(tab: tab) }
+                    }
+            }
+        case .rdp:
+            ContentUnavailableView(L("Session.RDPLaterTitle"), systemImage: "display",
+                                   description: Text(L("Session.RDPLaterBody")))
+        }
+    }
+}
+
+private struct EndedBanner: View {
+    @Environment(SessionManager.self) private var sessions
+    let tab: SessionTab
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "bolt.horizontal.circle")
+            Text(tab.exitCode.map { L("Session.EndedCode", Int($0)) } ?? L("Session.Ended"))
+            Spacer()
+            Button(L("Session.Reconnect")) { sessions.reconnect(tab) }
+            Button(L("Session.Close")) { sessions.close(tab) }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+        .padding(10)
+    }
+}
+
+/// Hosts a tab's terminal view. The view belongs to the tab, not to SwiftUI: it is moved in
+/// here when the tab comes on screen and taken out (not destroyed) when it leaves.
+struct TerminalHost: NSViewRepresentable {
+    let session: TerminalSession
+    let fontSize: Double
+    let theme: String
+    let scrollback: Int
+    let optionAsMeta: Bool
+    let copyOnSelect: Bool
+
+    func makeNSView(context: Context) -> NSView {
+        let container = NSView()
+        attach(to: container)
+        return container
+    }
+
+    func updateNSView(_ container: NSView, context: Context) {
+        if session.view.superview !== container { attach(to: container) }
+        session.apply(fontSize: fontSize, theme: theme, scrollback: scrollback,
+                      optionAsMeta: optionAsMeta, copyOnSelect: copyOnSelect)
+    }
+
+    static func dismantleNSView(_ container: NSView, coordinator: ()) {
+        container.subviews.forEach { $0.removeFromSuperview() }
+    }
+
+    private func attach(to container: NSView) {
+        container.subviews.forEach { $0.removeFromSuperview() }
+        let term = session.view
+        term.removeFromSuperview()
+        term.frame = container.bounds
+        term.autoresizingMask = [.width, .height]
+        container.addSubview(term)
+        // Focus the terminal, unless the user is typing somewhere else (search field).
+        DispatchQueue.main.async {
+            guard let window = term.window, !(window.firstResponder is NSText) else { return }
+            window.makeFirstResponder(term)
+        }
+    }
+}

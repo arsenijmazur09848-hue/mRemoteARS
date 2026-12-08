@@ -1,0 +1,16 @@
+mRemoteARS
+Copyright (c) 2026 Arsenij Mazur
+
+Based on mRemoteNXT — https://github.com/cremenescu/mRemoteNXT
+Copyright (c) 2026 Razvan Cremenescu
+
+This product is licensed under the GNU General Public License version 2 or
+(at your option) any later version, the same as mRemoteNXT. See LICENSE.
+
+Parts taken from mRemoteNXT (kept with their original copyright headers):
+  Sources/MRCore/*  — confCons.xml model, parser, serializer, crypto, .rdp and Royal TS import
+
+Third-party software:
+1. mRemoteNG icon set — https://github.com/mRemoteNG/mRemoteNG — GNU GPL v2.0
+2. FreeRDP (from stage 3) — https://github.com/FreeRDP/FreeRDP — Apache License 2.0
+3. SwiftTerm (from stage 2) — https://github.com/migueldeicaza/SwiftTerm — MIT License

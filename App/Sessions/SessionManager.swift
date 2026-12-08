@@ -1,0 +1,284 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// mRemoteARS — Copyright (c) 2026 Arsenij Mazur
+// See LICENSE for full text.
+
+import AppKit
+import Observation
+import MRCore
+
+/// Open tabs, grouped into panels (mRemoteNG's top-level tabs), and remembering them
+/// between launches.
+@Observable
+@MainActor
+final class SessionManager {
+    let store: DocumentStore
+
+    private(set) var tabs: [SessionTab] = []
+    var selectedTabID: UUID? {
+        didSet {
+            if let tab = selectedTab { lastSelectedByPanel[tab.panel] = tab.id }
+            schedulePersist()
+        }
+    }
+    private(set) var selectedPanel: String?
+
+    @ObservationIgnored private var lastSelectedByPanel: [String: UUID] = [:]
+    @ObservationIgnored private var persistTask: Task<Void, Never>?
+    @ObservationIgnored private let prefs = Preferences.shared
+
+    init(store: DocumentStore) {
+        self.store = store
+        store.addDocumentObserver { [weak self] event in
+            guard let self else { return }
+            switch event {
+            case .changed:
+                self.closeAll(persist: false)
+                if self.store.lockedURL == nil { self.restore() }
+            case .unlocked:
+                if self.tabs.isEmpty { self.restore() }
+            }
+        }
+    }
+
+    // MARK: - Queries
+
+    var selectedTab: SessionTab? { tabs.first { $0.id == selectedTabID } }
+
+    /// Panels in the order their first tab was opened.
+    var panels: [String] {
+        var seen = Set<String>()
+        return tabs.compactMap { seen.insert($0.panel).inserted ? $0.panel : nil }
+    }
+
+    func tabs(in panel: String?) -> [SessionTab] { tabs.filter { $0.panel == panel } }
+
+    /// Ids of connections with a live tab, for the sidebar's badge.
+    var connectedNodeIDs: Set<String> {
+        Set(tabs.lazy.filter { !$0.isEnded }.map(\.nodeID))
+    }
+
+    func title(of tab: SessionTab) -> String {
+        tab.title(nodeName: store.node(id: tab.nodeID)?.name)
+    }
+
+    // MARK: - Opening
+
+    /// Open the connection the way its protocol says.
+    func connect(_ node: MRNGNode) {
+        guard !node.isContainer else { return }
+        switch node.kind {
+        case .ssh:
+            open(.ssh, node)
+        case .rdp:
+            Alerts.info(L("Session.RDPLaterTitle"), L("Session.RDPLaterBody"))
+        case .unsupported:
+            Alerts.info(L("Session.UnsupportedTitle"), L("Session.UnsupportedBody", node.protocolType))
+        }
+    }
+
+    func openSFTP(_ node: MRNGNode) {
+        guard node.kind == .ssh else { return }
+        open(.sftp, node)
+    }
+
+    private func open(_ kind: SessionTab.Kind, _ node: MRNGNode, select: Bool = true) {
+        // A dead tab of the same connection comes back to life in place instead of a
+        // second tab appearing next to it. A live one is left alone: opening again while
+        // connected means another session.
+        if let dead = tabs.first(where: { $0.nodeID == node.id && $0.kind == kind && $0.isEnded }) {
+            reconnect(dead)
+            return
+        }
+        let panel = node.panel.isEmpty ? "General" : node.panel
+        let tab = SessionTab(kind: kind, node: node, panel: panel)
+        start(tab, node: node)
+        tabs.append(tab)
+        if select {
+            selectedPanel = panel
+            selectedTabID = tab.id
+        }
+        schedulePersist()
+    }
+
+    private func start(_ tab: SessionTab, node: MRNGNode) {
+        tab.isEnded = false
+        tab.exitCode = nil
+        switch tab.kind {
+        case .ssh, .sftp:
+            let info = SSHLaunchInfo(kind: tab.kind, host: node.hostname, port: node.port,
+                                     user: node.username, password: store.password(for: node),
+                                     hops: hops(for: node))
+            tab.terminal = TerminalSession(launch: info,
+                                           onTitle: { [weak self, weak tab] title in
+                                               guard let self, let tab, self.prefs.titleFromTerminal,
+                                                     !title.isEmpty else { return }
+                                               tab.customTitle = title
+                                           },
+                                           onExit: { [weak self, weak tab] code in
+                                               guard let self, let tab else { return }
+                                               self.ended(tab, code: code)
+                                           })
+        case .rdp:
+            break // stage 3
+        }
+    }
+
+    /// The jump hosts in front of `node`, outermost first, with their own passwords.
+    private func hops(for node: MRNGNode) -> [JumpHop] {
+        node.jumpChain(resolve: { self.store.node(id: $0) }).map {
+            JumpHop(user: $0.username, host: $0.hostname, port: $0.port, password: store.password(for: $0))
+        }
+    }
+
+    private func ended(_ tab: SessionTab, code: Int32?) {
+        guard tabs.contains(where: { $0 === tab }) else { return }
+        tab.isEnded = true
+        tab.exitCode = code
+        if prefs.closeTabOnExit { close(tab) }
+    }
+
+    // MARK: - Tab actions
+
+    func reconnect(_ tab: SessionTab) {
+        guard let node = store.node(id: tab.nodeID) else {
+            Alerts.info(L("Session.NodeGoneTitle"), L("Session.NodeGoneBody", tab.nameSnapshot))
+            return
+        }
+        tab.terminal?.terminate()
+        start(tab, node: node)
+        selectedPanel = tab.panel
+        selectedTabID = tab.id
+    }
+
+    func duplicate(_ tab: SessionTab) {
+        guard let node = store.node(id: tab.nodeID) else { return }
+        let copy = SessionTab(kind: tab.kind, node: node, panel: tab.panel)
+        start(copy, node: node)
+        if let i = tabs.firstIndex(where: { $0 === tab }) { tabs.insert(copy, at: i + 1) } else { tabs.append(copy) }
+        selectedTabID = copy.id
+        schedulePersist()
+    }
+
+    func close(_ tab: SessionTab) {
+        tab.terminal?.terminate()
+        tab.terminal = nil
+        guard let index = tabs.firstIndex(where: { $0 === tab }) else { return }
+        tabs.remove(at: index)
+        if selectedTabID == tab.id {
+            // The neighbour in the same panel, else any tab.
+            let samePanel = tabs(in: tab.panel)
+            let before = samePanel.last { other in (tabs.firstIndex { $0 === other } ?? 0) < index }
+            let next = before ?? samePanel.first ?? tabs.last
+            selectedPanel = next?.panel
+            selectedTabID = next?.id
+        }
+        schedulePersist()
+    }
+
+    func closeSelected() {
+        if let tab = selectedTab { close(tab) }
+    }
+
+    func closeAll(persist: Bool = true) {
+        for tab in tabs { tab.terminal?.terminate(); tab.terminal = nil }
+        tabs.removeAll()
+        selectedTabID = nil
+        selectedPanel = nil
+        lastSelectedByPanel = [:]
+        if persist { schedulePersist() }
+    }
+
+    func rename(_ tab: SessionTab) {
+        let alert = NSAlert()
+        alert.messageText = L("Session.RenameTitle")
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.stringValue = title(of: tab)
+        alert.accessoryView = field
+        alert.addButton(withTitle: L("Common.Save"))
+        alert.addButton(withTitle: L("Common.Cancel"))
+        alert.window.initialFirstResponder = field
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let value = field.stringValue.trimmingCharacters(in: .whitespaces)
+        tab.customTitle = value.isEmpty ? nil : value
+    }
+
+    func copyPassword(_ tab: SessionTab) {
+        guard let node = store.node(id: tab.nodeID) else { return }
+        Clipboard.copy(store.password(for: node))
+    }
+
+    /// Drag-and-drop reorder within a panel: `dragged` goes right before `target`.
+    func move(_ draggedID: UUID, before target: SessionTab) {
+        guard let from = tabs.firstIndex(where: { $0.id == draggedID }), tabs[from] !== target,
+              tabs[from].panel == target.panel else { return }
+        let moved = tabs.remove(at: from)
+        let to = tabs.firstIndex(where: { $0 === target }) ?? tabs.count
+        tabs.insert(moved, at: to)
+        schedulePersist()
+    }
+
+    // MARK: - Selection
+
+    func select(_ tab: SessionTab) {
+        selectedPanel = tab.panel
+        selectedTabID = tab.id
+    }
+
+    func selectPanel(_ panel: String) {
+        selectedPanel = panel
+        let inPanel = tabs(in: panel)
+        if let remembered = lastSelectedByPanel[panel], inPanel.contains(where: { $0.id == remembered }) {
+            selectedTabID = remembered
+        } else {
+            selectedTabID = inPanel.first?.id
+        }
+    }
+
+    /// Next / previous tab across all panels, in the order the bars show them.
+    func selectAdjacent(_ delta: Int) {
+        let ordered = panels.flatMap { tabs(in: $0) }
+        guard !ordered.isEmpty else { return }
+        let current = ordered.firstIndex { $0.id == selectedTabID } ?? (delta > 0 ? -1 : 0)
+        let next = ordered[((current + delta) % ordered.count + ordered.count) % ordered.count]
+        select(next)
+    }
+
+    // MARK: - Remember open tabs per file
+
+    private struct Saved: Codable {
+        struct Item: Codable { let nodeID: String; let kind: SessionTab.Kind }
+        let items: [Item]
+        let selected: Int?
+    }
+
+    private var savedKey: String? { store.fileURL.map { "openSessions:" + $0.path } }
+
+    /// Writes are debounced: closing ten tabs is one write, not ten.
+    private func schedulePersist() {
+        persistTask?.cancel()
+        persistTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled else { return }
+            self?.persist()
+        }
+    }
+
+    private func persist() {
+        guard let key = savedKey else { return }
+        guard prefs.restoreSessions else { UserDefaults.standard.removeObject(forKey: key); return }
+        let items = tabs.map { Saved.Item(nodeID: $0.nodeID, kind: $0.kind) }
+        let state = Saved(items: items, selected: tabs.firstIndex { $0.id == selectedTabID })
+        if let data = try? JSONEncoder().encode(state) { UserDefaults.standard.set(data, forKey: key) }
+    }
+
+    private func restore() {
+        guard prefs.restoreSessions, let key = savedKey,
+              let data = UserDefaults.standard.data(forKey: key),
+              let state = try? JSONDecoder().decode(Saved.self, from: data) else { return }
+        for item in state.items {
+            guard let node = store.node(id: item.nodeID), node.kind == .ssh else { continue }
+            open(item.kind, node, select: false)
+        }
+        if let i = state.selected, tabs.indices.contains(i) { select(tabs[i]) } else if let first = tabs.first { select(first) }
+    }
+}
