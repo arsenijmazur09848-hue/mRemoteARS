@@ -14,6 +14,8 @@ import MRCore
 final class SessionTab: Identifiable {
     enum Kind: String, Codable {
         case ssh, sftp, rdp
+        /// An External Tool's command line running in a terminal.
+        case tool
     }
 
     let id = UUID()
@@ -45,13 +47,18 @@ final class SessionTab: Identifiable {
 
     var isTemporary: Bool { temporaryNode != nil }
 
-    init(kind: Kind, node: MRNGNode, panel: String, temporaryPassword: String? = nil) {
+    /// For a .tool tab: the tool it runs (its command line is expanded at each start, so a
+    /// reconnect picks up edited host or credentials).
+    let tool: ExternalTool?
+
+    init(kind: Kind, node: MRNGNode, panel: String, temporaryPassword: String? = nil, tool: ExternalTool? = nil) {
         self.kind = kind
         self.nodeID = node.id
         self.panel = panel
         self.nameSnapshot = node.name
         self.temporaryNode = temporaryPassword == nil ? nil : node
         self.temporaryPassword = temporaryPassword ?? ""
+        self.tool = tool
     }
 
     /// Stop whatever runs in the tab.

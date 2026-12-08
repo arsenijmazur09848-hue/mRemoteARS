@@ -9,12 +9,15 @@ import Foundation
 public enum ConnectionKind: String, CaseIterable, Sendable {
     case ssh
     case rdp
+    /// mRemoteNG's "IntApp": runs the External Tool named in ExtApp against the connection.
+    case externalApp
     case unsupported
 
     public init(protocolType: String) {
         switch protocolType {
         case "SSH1", "SSH2": self = .ssh
         case "RDP": self = .rdp
+        case "IntApp": self = .externalApp
         default: self = .unsupported
         }
     }

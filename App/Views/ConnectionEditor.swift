@@ -94,12 +94,18 @@ struct ConnectionEditor: View {
         Section(L("Editor.Connection")) {
             inheritable(L("Editor.Protocol"), "Protocol", "InheritProtocol") {
                 Picker("", selection: protocolBinding) {
-                    ForEach(options(["SSH2", "SSH1", "RDP"], current: attrs["Protocol"]), id: \.self) { p in
-                        Text(ConnectionKind(protocolType: p) == .unsupported
-                             ? L("Detail.Unsupported", p) : p).tag(p)
+                    ForEach(options(["SSH2", "SSH1", "RDP", "IntApp"], current: attrs["Protocol"]), id: \.self) { p in
+                        Text(protocolLabel(p)).tag(p)
                     }
                 }
                 .labelsHidden()
+            }
+            if effectiveProtocol == "IntApp" && !isFolder {
+                Picker(L("Editor.Tool"), selection: text("ExtApp")) {
+                    Text(L("Editor.ToolNone")).tag("")
+                    ForEach(options(Preferences.shared.externalTools.map(\.name), current: attrs["ExtApp"]),
+                            id: \.self) { Text($0).tag($0) }
+                }
             }
             if !isFolder {
                 TextField(L("Editor.Host"), text: text("Hostname"))
@@ -275,6 +281,14 @@ struct ConnectionEditor: View {
                 attrs["Port"] = Self.defaultPort(new)
             }
         })
+    }
+
+    private func protocolLabel(_ p: String) -> String {
+        switch ConnectionKind(protocolType: p) {
+        case .externalApp: return L("Editor.ProtocolTool")
+        case .unsupported: return L("Detail.Unsupported", p)
+        default: return p
+        }
     }
 
     private static func defaultPort(_ proto: String) -> String {

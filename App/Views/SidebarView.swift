@@ -61,6 +61,13 @@ struct SidebarView: View {
                 if node.kind == .ssh {
                     Button(L("Session.OpenSFTP")) { sessions.openSFTP(node) }
                 }
+                if !prefs.externalTools.isEmpty {
+                    Menu(L("Tools.Menu")) {
+                        ForEach(prefs.externalTools) { tool in
+                            Button(tool.name) { sessions.run(tool, on: node) }
+                        }
+                    }
+                }
                 Divider()
             }
             Button(L("Menu.Edit")) { tree.selection = id; tree.editSelected() }

@@ -101,6 +101,8 @@ struct AppCommands: Commands {
         CommandGroup(after: .importExport) {
             Button(L("Menu.ImportRDP")) { store.importRDPFilesPanel(into: store.container(for: tree.selectedNode)) }
                 .disabled(store.doc == nil)
+            Button(L("Menu.ImportRoyal")) { store.importRoyalTSPanel() }
+                .disabled(store.doc == nil)
         }
         CommandMenu(L("Menu.Session")) {
             Button(L("Menu.Connect")) { if let node = tree.selectedNode { sessions.connect(node) } }

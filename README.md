@@ -7,14 +7,15 @@ back, encrypted passwords included.
 It is a rewrite of [mRemoteNXT](https://github.com/cremenescu/mRemoteNXT) by Razvan
 Cremenescu, licensed under GPL-2.0-or-later (see `LICENSE` and `NOTICE`).
 
-## Status: stage 3 of 4
+## Status: stage 4 of 4 (Remote Clipboard pending)
 
 | Stage | What | State |
 |---|---|---|
 | 1 | `MRCore` + window with the connection tree: open / edit / save `confCons.xml`, master password, backups, autosave, .rdp import | ✅ done |
 | 2 | SSH + SFTP tabs (SwiftTerm), panels, session restore, jump hosts | ✅ done |
 | 3 | RDP (FreeRDP): live resize, Retina, clipboard, shared folder, RD Gateway, keyboard layouts, .rdp files / rdp:// links | ✅ done |
-| 4 | Remote Clipboard, External Tools, Royal TS import, packaging | — |
+| 4 | External Tools (+ mRemoteNG IntApp connections), Royal TS import, self-contained .app/.dmg (`build/package.sh`) | ✅ done |
+| 4b | Remote Clipboard (files copied in Windows → Finder) — needs an Apple Developer Team ID | ⏳ |
 
 ## Layout
 
@@ -34,3 +35,13 @@ project.yml            XcodeGen spec → mRemoteARS.xcodeproj
 ```
 
 See BUILD.md for build instructions.
+
+## Packaging
+
+```bash
+./build/package.sh v0.1.0      # → .dist/mRemoteARS-v0.1.0.dmg
+```
+
+Copies FreeRDP and its Homebrew dependencies into the app, so the .dmg runs on Macs
+without Homebrew. Ad-hoc signed by default; set `DEVELOPER_ID` (and optionally
+`NOTARY_PROFILE`) to sign and notarize.

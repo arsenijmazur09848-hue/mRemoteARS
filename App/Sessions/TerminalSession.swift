@@ -15,13 +15,9 @@ final class TerminalSession {
     private let delegate: Delegate
 
     init(launch: SSHLaunchInfo, onTitle: @escaping (String) -> Void, onExit: @escaping (Int32?) -> Void) {
-        let prefs = Preferences.shared
         view = ARSTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 480))
         delegate = Delegate(onTitle: onTitle, onExit: onExit)
-        view.processDelegate = delegate
-        apply(fontSize: prefs.terminalFontSize, theme: prefs.terminalTheme,
-              scrollback: prefs.scrollbackLines, optionAsMeta: prefs.optionAsMeta,
-              copyOnSelect: prefs.copyOnSelect)
+        configure()
 
         // Armed before the process starts: ssh can ask within milliseconds.
         view.armPasswordPrompts(launch.hops.map { ($0.host, $0.password) } + [(launch.host, launch.password)])
@@ -44,6 +40,26 @@ final class TerminalSession {
             args = ["-p", "\(launch.port)"] + common + [target]
         }
         view.startProcess(executable: executable, args: args, environment: Self.environment, execName: nil)
+    }
+
+    /// An External Tool: its expanded command line through /bin/sh. The password, when the
+    /// tool uses it, travels in the environment, never on the command line.
+    init(toolCommand: String, password: String,
+         onTitle: @escaping (String) -> Void, onExit: @escaping (Int32?) -> Void) {
+        view = ARSTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 480))
+        delegate = Delegate(onTitle: onTitle, onExit: onExit)
+        configure()
+        var env = Self.environment
+        if !password.isEmpty { env.append("\(ToolMacros.passwordVariable)=\(password)") }
+        view.startProcess(executable: "/bin/sh", args: ["-lc", toolCommand], environment: env, execName: nil)
+    }
+
+    private func configure() {
+        let prefs = Preferences.shared
+        view.processDelegate = delegate
+        apply(fontSize: prefs.terminalFontSize, theme: prefs.terminalTheme,
+              scrollback: prefs.scrollbackLines, optionAsMeta: prefs.optionAsMeta,
+              copyOnSelect: prefs.copyOnSelect)
     }
 
     /// Settings that can change while the tab is open. Cheap when nothing changed.

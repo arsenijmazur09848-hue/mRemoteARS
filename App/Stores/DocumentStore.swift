@@ -425,6 +425,32 @@ final class DocumentStore {
 
     // MARK: - Import
 
+    /// Import a Royal TS / Royal TSX document. Its tree is added at the top level; nothing
+    /// reaches the disk until saved, so a bad import can be dropped by not saving.
+    func importRoyalTSPanel() {
+        guard doc != nil else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = []
+        panel.allowsOtherFileTypes = true
+        panel.message = L("Import.RoyalPrompt")
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let result = try RoyalTSImporter.load(fileURL: url)
+            for root in result.roots { _ = insert(root, into: nil) }
+            var body = L("Import.RoyalDone", result.connections, result.documentName)
+            if result.passwordsNotImported > 0 {
+                body += "\n\n" + L("Import.RoyalNoPasswords", result.passwordsNotImported)
+            }
+            if !result.skipped.isEmpty {
+                let list = result.skipped.sorted { $0.key < $1.key }.map { "\($0.key) × \($0.value)" }
+                body += "\n\n" + L("Import.RoyalSkipped", list.joined(separator: ", "))
+            }
+            Alerts.info(L("Import.RoyalTitle"), body)
+        } catch {
+            Alerts.error(L("Import.RoyalFailed"), error.localizedDescription)
+        }
+    }
+
     /// Import Microsoft .rdp files into `parent`. Nothing reaches the disk until saved.
     func importRDPFilesPanel(into parent: MRNGNode?) {
         guard doc != nil else { return }

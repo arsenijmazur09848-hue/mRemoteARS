@@ -162,7 +162,7 @@ private struct SessionContent: View {
         // and flips isEnded, which brings this body back with the new terminal.
         let ended = tab.isEnded
         switch tab.kind {
-        case .ssh, .sftp:
+        case .ssh, .sftp, .tool:
             if let terminal = tab.terminal {
                 let fontSize = prefs.terminalFontSize, theme = prefs.terminalTheme
                 let scrollback = prefs.scrollbackLines, meta = prefs.optionAsMeta, copy = prefs.copyOnSelect

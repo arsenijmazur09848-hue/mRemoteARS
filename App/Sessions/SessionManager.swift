@@ -77,6 +77,13 @@ final class SessionManager {
             open(.ssh, node)
         case .rdp:
             open(.rdp, node)
+        case .externalApp:
+            if let tool = prefs.externalTool(named: node.externalApp) {
+                run(tool, on: node, titled: node.name)
+            } else {
+                Alerts.info(L("Tools.MissingTitle"),
+                            node.externalApp.isEmpty ? L("Tools.NoneSet") : L("Tools.Missing", node.externalApp))
+            }
         case .unsupported:
             Alerts.info(L("Session.UnsupportedTitle"), L("Session.UnsupportedBody", node.protocolType))
         }
@@ -127,6 +134,16 @@ final class SessionManager {
                                                guard let self, let tab, tab.runToken == token else { return }
                                                self.ended(tab, code: code)
                                            })
+        case .tool:
+            guard let tool = tab.tool else { return }
+            let command = ToolMacros.expand(tool.commandLine, node: node)
+            tab.terminal = TerminalSession(toolCommand: command,
+                                           password: tool.usesPassword ? store.password(for: node) : "",
+                                           onTitle: { _ in },
+                                           onExit: { [weak self, weak tab] code in
+                                               guard let self, let tab, tab.runToken == token else { return }
+                                               self.ended(tab, code: code)
+                                           })
         case .rdp:
             let password = tab.isTemporary ? tab.temporaryPassword : store.password(for: node)
             let gatewayPassword = tab.isTemporary ? "" : store.decrypt(node.gatewayEncryptedPassword)
@@ -143,6 +160,15 @@ final class SessionManager {
                                      DispatchQueue.main.async { self.reconnect(tab) }
                                  })
         }
+    }
+
+    /// Run an External Tool against a connection, in a terminal tab.
+    func run(_ tool: ExternalTool, on node: MRNGNode, titled title: String? = nil) {
+        let tab = SessionTab(kind: .tool, node: node, panel: node.panel.isEmpty ? "General" : node.panel, tool: tool)
+        tab.customTitle = title ?? "\(tool.name): \(node.name)"
+        start(tab, node: node)
+        tabs.append(tab)
+        select(tab)
     }
 
     /// A connection that is not in the document (an .rdp file or rdp:// link).
@@ -188,7 +214,8 @@ final class SessionManager {
     func duplicate(_ tab: SessionTab) {
         guard let node = node(for: tab) else { return }
         let copy = SessionTab(kind: tab.kind, node: node, panel: tab.panel,
-                              temporaryPassword: tab.isTemporary ? tab.temporaryPassword : nil)
+                              temporaryPassword: tab.isTemporary ? tab.temporaryPassword : nil, tool: tab.tool)
+        copy.customTitle = tab.kind == .tool ? tab.customTitle : nil
         start(copy, node: node)
         if let i = tabs.firstIndex(where: { $0 === tab }) { tabs.insert(copy, at: i + 1) } else { tabs.append(copy) }
         selectedTabID = copy.id
@@ -302,7 +329,7 @@ final class SessionManager {
     private func persist() {
         guard let key = savedKey else { return }
         guard prefs.restoreSessions else { UserDefaults.standard.removeObject(forKey: key); return }
-        let kept = tabs.filter { !$0.isTemporary }
+        let kept = tabs.filter { !$0.isTemporary && $0.kind != .tool }
         let items = kept.map { Saved.Item(nodeID: $0.nodeID, kind: $0.kind) }
         let state = Saved(items: items, selected: kept.firstIndex { $0.id == selectedTabID })
         if let data = try? JSONEncoder().encode(state) { UserDefaults.standard.set(data, forKey: key) }

@@ -61,6 +61,22 @@ final class Preferences {
     /// Default folder shared with sessions whose connection has "Share a folder" on.
     var rdpSharedFolder: String { didSet { defaults.set(rdpSharedFolder, forKey: Keys.rdpSharedFolder) } }
 
+    // MARK: External tools
+
+    var externalTools: [ExternalTool] {
+        didSet {
+            if let data = try? JSONEncoder().encode(externalTools) { defaults.set(data, forKey: Keys.externalTools) }
+        }
+    }
+
+    /// The tool an mRemoteNG "external application" connection names, matched by name
+    /// ignoring case, as mRemoteNG does.
+    func externalTool(named name: String) -> ExternalTool? {
+        let wanted = name.trimmingCharacters(in: .whitespaces)
+        guard !wanted.isEmpty else { return nil }
+        return externalTools.first { $0.name.caseInsensitiveCompare(wanted) == .orderedSame }
+    }
+
     func zoomTerminal(_ delta: Double) {
         terminalFontSize = min(32, max(8, terminalFontSize + delta))
     }
@@ -90,6 +106,7 @@ final class Preferences {
         static let rdpOptionAsAlt = "rdpOptionAsAlt"
         static let rdpRetina = "rdpRetina"
         static let rdpSharedFolder = "rdpSharedFolder"
+        static let externalTools = "externalTools"
     }
 
     private init() {
@@ -129,5 +146,11 @@ final class Preferences {
         rdpOptionAsAlt = defaults.bool(forKey: Keys.rdpOptionAsAlt)
         rdpRetina = defaults.bool(forKey: Keys.rdpRetina)
         rdpSharedFolder = defaults.string(forKey: Keys.rdpSharedFolder) ?? ""
+        if let data = defaults.data(forKey: Keys.externalTools),
+           let tools = try? JSONDecoder().decode([ExternalTool].self, from: data) {
+            externalTools = tools
+        } else {
+            externalTools = ExternalTool.defaults
+        }
     }
 }

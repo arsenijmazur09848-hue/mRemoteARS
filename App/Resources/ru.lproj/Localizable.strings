@@ -48,6 +48,7 @@
 "Editor.Password" = "Пароль";
 "Editor.Port" = "Порт";
 "Editor.Protocol" = "Протокол";
+"Editor.ProtocolTool" = "Внешний инструмент";
 "Editor.RDP" = "Удалённый рабочий стол";
 "Editor.Res.Fit" = "По размеру окна";
 "Editor.Res.Full" = "Полный экран";
@@ -55,6 +56,8 @@
 "Editor.Resolution" = "Разрешение";
 "Editor.ShareFolder" = "Общая папка";
 "Editor.ShowPassword" = "Показать пароль";
+"Editor.Tool" = "Внешний инструмент";
+"Editor.ToolNone" = "Не выбран";
 "Editor.Username" = "Пользователь";
 "Error.EncryptionFailed" = "Ошибка шифрования.";
 "Error.OpenFailedBody" = "Не удалось прочитать «%@» как файл mRemoteNG.\n\n%@";
@@ -66,6 +69,12 @@
 "Import.RDPFailed" = "Не импортированы (не читаются или нет адреса):";
 "Import.RDPPrompt" = "Выберите .rdp-файлы для импорта.";
 "Import.RDPTitle" = "Импорт .rdp-файлов";
+"Import.RoyalDone" = "Импортировано подключений: %ld из «%@». Сохраните файл, чтобы их оставить.";
+"Import.RoyalFailed" = "Импорт не удался";
+"Import.RoyalNoPasswords" = "Паролей не импортировано: %ld — Royal TS хранит их зашифрованными своим ключом. Введите их в редакторе.";
+"Import.RoyalPrompt" = "Выберите документ Royal TS / Royal TSX (.rtsz).";
+"Import.RoyalSkipped" = "Пропущено (нет аналога в mRemoteNG): %@";
+"Import.RoyalTitle" = "Импорт Royal TS";
 "Master.Apply" = "Применить";
 "Master.BodyChange" = "При сохранении все пароли будут перешифрованы новым мастер-паролем.";
 "Master.BodySet" = "Файл использует общедоступный ключ mRemoteNG по умолчанию. Мастер-пароль защитит сохранённые пароли.";
@@ -88,6 +97,7 @@
 "Menu.Edit" = "Изменить…";
 "Menu.ExpandAll" = "Развернуть все";
 "Menu.ImportRDP" = "Импорт .rdp-файлов…";
+"Menu.ImportRoyal" = "Импорт документа Royal TS…";
 "Menu.MoveToTop" = "Переместить на верхний уровень";
 "Menu.NewConnection" = "Новое подключение";
 "Menu.NewFile" = "Новый файл…";
@@ -184,8 +194,19 @@
 "Settings.Theme" = "Тема";
 "Settings.ThemeDefault" = "Стандартная";
 "Settings.TitleFromTerminal" = "Заголовок вкладки от удалённой оболочки";
+"Settings.ToolAdd" = "Добавить";
+"Settings.ToolCommand" = "Команда, например ping -c 5 %Host%";
+"Settings.ToolName" = "Название";
+"Settings.ToolNew" = "Новый инструмент";
+"Settings.Tools" = "Инструменты";
+"Settings.ToolsHint" = "Команды запускаются во вкладке-терминале для подключения (правый клик › Внешние инструменты). Макросы: %Host% %Port% %Username% %Domain% %Name% %Description% %Password% — значения подставляются уже в кавычках, пароль передаётся через окружение, а не в командной строке.";
+"Settings.ToolsReset" = "Вернуть стандартные";
 "Sidebar.Empty" = "Нет подключений";
 "Sidebar.Search" = "Имя, хост, описание";
+"Tools.Menu" = "Внешние инструменты";
+"Tools.Missing" = "Нет внешнего инструмента «%@». Добавьте его в Настройки › Инструменты.";
+"Tools.MissingTitle" = "Внешний инструмент не найден";
+"Tools.NoneSet" = "Это подключение запускает внешний инструмент, но он не выбран. Выберите его в редакторе подключения.";
 "Unlock.Body" = "Файл «%@» защищён мастер-паролем.";
 "Unlock.CloseFile" = "Закрыть файл";
 "Unlock.Placeholder" = "Мастер-пароль";

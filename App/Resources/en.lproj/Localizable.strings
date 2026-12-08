@@ -48,6 +48,7 @@
 "Editor.Password" = "Password";
 "Editor.Port" = "Port";
 "Editor.Protocol" = "Protocol";
+"Editor.ProtocolTool" = "External Tool";
 "Editor.RDP" = "Remote Desktop";
 "Editor.Res.Fit" = "Fit to window";
 "Editor.Res.Full" = "Full screen";
@@ -55,6 +56,8 @@
 "Editor.Resolution" = "Resolution";
 "Editor.ShareFolder" = "Share a folder";
 "Editor.ShowPassword" = "Show password";
+"Editor.Tool" = "External tool";
+"Editor.ToolNone" = "None";
 "Editor.Username" = "Username";
 "Error.EncryptionFailed" = "Encryption failed.";
 "Error.OpenFailedBody" = "“%@” could not be read as an mRemoteNG file.\n\n%@";
@@ -66,6 +69,12 @@
 "Import.RDPFailed" = "Not imported (unreadable or no address):";
 "Import.RDPPrompt" = "Choose .rdp files to import.";
 "Import.RDPTitle" = "Import .rdp Files";
+"Import.RoyalDone" = "Imported %ld connections from “%@”. Save the file to keep them.";
+"Import.RoyalFailed" = "Import Failed";
+"Import.RoyalNoPasswords" = "%ld passwords were not imported: Royal TS keeps them encrypted with its own key. Enter them in the editor.";
+"Import.RoyalPrompt" = "Choose a Royal TS / Royal TSX document (.rtsz).";
+"Import.RoyalSkipped" = "Skipped (no mRemoteNG equivalent): %@";
+"Import.RoyalTitle" = "Royal TS Import";
 "Master.Apply" = "Apply";
 "Master.BodyChange" = "All stored passwords are re-encrypted with the new master password when you save.";
 "Master.BodySet" = "The file uses mRemoteNG's public default key. A master password protects stored passwords.";
@@ -88,6 +97,7 @@
 "Menu.Edit" = "Edit…";
 "Menu.ExpandAll" = "Expand All";
 "Menu.ImportRDP" = "Import .rdp Files…";
+"Menu.ImportRoyal" = "Import Royal TS Document…";
 "Menu.MoveToTop" = "Move to Top Level";
 "Menu.NewConnection" = "New Connection";
 "Menu.NewFile" = "New File…";
@@ -184,8 +194,19 @@
 "Settings.Theme" = "Theme";
 "Settings.ThemeDefault" = "Default";
 "Settings.TitleFromTerminal" = "Let the remote shell set the tab title";
+"Settings.ToolAdd" = "Add Tool";
+"Settings.ToolCommand" = "Command, e.g. ping -c 5 %Host%";
+"Settings.ToolName" = "Name";
+"Settings.ToolNew" = "New Tool";
+"Settings.Tools" = "Tools";
+"Settings.ToolsHint" = "Commands run in a terminal tab against a connection (right-click it › External Tools). Macros: %Host% %Port% %Username% %Domain% %Name% %Description% %Password% — values are inserted already quoted; the password is passed in the environment, never on the command line.";
+"Settings.ToolsReset" = "Restore Defaults";
 "Sidebar.Empty" = "No Connections";
 "Sidebar.Search" = "Name, host, description";
+"Tools.Menu" = "External Tools";
+"Tools.Missing" = "There is no external tool named “%@”. Add it in Settings › Tools.";
+"Tools.MissingTitle" = "External Tool Not Found";
+"Tools.NoneSet" = "This connection runs an external tool, but none is chosen. Pick one in the connection editor.";
 "Unlock.Body" = "“%@” is protected with a master password.";
 "Unlock.CloseFile" = "Close File";
 "Unlock.Placeholder" = "Master password";
