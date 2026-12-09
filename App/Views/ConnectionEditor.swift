@@ -44,6 +44,7 @@ struct ConnectionEditor: View {
                 generalSection
                 connectionSection
                 credentialsSection
+                if (isRDP || isSSH) && !isFolder { wakeSection }
                 if isRDP || isFolder { rdpSection }
             }
             .formStyle(.grouped)
@@ -66,6 +67,51 @@ struct ConnectionEditor: View {
     }
 
     // MARK: - Sections
+
+    @State private var lookingUpMAC = false
+    @State private var macLookupFailed = false
+
+    private var wakeSection: some View {
+        Section {
+            HStack {
+                TextField(L("Wake.MAC"), text: text(MRNGNode.wakeMACAttribute), prompt: Text("AA:BB:CC:DD:EE:FF"))
+                Button(L("Wake.Detect")) { detectMAC() }
+                    .disabled(lookingUpMAC || (attrs["Hostname"] ?? "").isEmpty)
+                    .help(L("Wake.DetectHelp"))
+            }
+            if lookingUpMAC {
+                Text(L("Wake.Detecting")).font(.callout).foregroundStyle(.secondary)
+            } else if macLookupFailed {
+                Text(L("Wake.DetectFailed")).font(.callout).foregroundStyle(.orange)
+            } else if let mac = attrs[MRNGNode.wakeMACAttribute], !mac.isEmpty, WakeOnLAN.parseMAC(mac) == nil {
+                Text(L("Wake.BadMAC")).font(.callout).foregroundStyle(.red)
+            }
+            TextField(L("Wake.Broadcast"), text: text(MRNGNode.wakeBroadcastAttribute),
+                      prompt: Text(WakeOnLAN.defaultBroadcast))
+            Toggle(L("Wake.OnConnect"), isOn: Binding(
+                get: { attrs[MRNGNode.wakeOnConnectAttribute] == "True" },
+                set: { attrs[MRNGNode.wakeOnConnectAttribute] = $0 ? "True" : "False" }))
+                .disabled(WakeOnLAN.parseMAC(attrs[MRNGNode.wakeMACAttribute] ?? "") == nil)
+        } header: {
+            Text("Wake-on-LAN")
+        } footer: {
+            Text(L("Wake.Footer")).font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Reads the MAC from the Mac's ARP table: the machine must be on and on this network.
+    private func detectMAC() {
+        let host = (attrs["Hostname"] ?? "").trimmingCharacters(in: .whitespaces)
+        let port = Int(attrs["Port"] ?? "") ?? node.port
+        lookingUpMAC = true
+        macLookupFailed = false
+        Task {
+            _ = await WakeOnLAN.isListening(host: host, port: port, timeout: 2)   // fills the ARP cache
+            let mac = await Task.detached { WakeOnLAN.lookupMAC(host: host) }.value
+            lookingUpMAC = false
+            if let mac { attrs[MRNGNode.wakeMACAttribute] = mac } else { macLookupFailed = true }
+        }
+    }
 
     private var generalSection: some View {
         Section(L(isFolder ? "Editor.Folder" : "Editor.General")) {

@@ -61,6 +61,9 @@ struct SidebarView: View {
                 if node.kind == .ssh {
                     Button(L("Session.OpenSFTP")) { sessions.openSFTP(node) }
                 }
+                if node.wakeMACBytes != nil {
+                    Button(L("Wake.Menu")) { sessions.wake(node) }
+                }
                 if !prefs.externalTools.isEmpty {
                     Menu(L("Tools.Menu")) {
                         ForEach(prefs.externalTools) { tool in

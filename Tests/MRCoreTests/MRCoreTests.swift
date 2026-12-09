@@ -76,3 +76,24 @@ final class ConfConsTests: XCTestCase {
         XCTAssertTrue(back.roots.isEmpty)
     }
 }
+
+final class WakeOnLANTests: XCTestCase {
+    func testParsesCommonMACFormats() {
+        let want: [UInt8] = [0xAA, 0xBB, 0xCC, 0x01, 0x02, 0x0F]
+        for text in ["AA:BB:CC:01:02:0F", "aa-bb-cc-01-02-0f", "aabb.cc01.020f", "AABBCC01020F", " aa:bb:cc:01:02:0f "] {
+            XCTAssertEqual(WakeOnLAN.parseMAC(text), want, text)
+        }
+        for bad in ["", "AA:BB:CC:01:02", "AA:BB:CC:01:02:0G", "AA:BB:CC:01:02:0F:11"] {
+            XCTAssertNil(WakeOnLAN.parseMAC(bad), bad)
+        }
+        XCTAssertEqual(WakeOnLAN.format(want), "AA:BB:CC:01:02:0F")
+    }
+
+    func testMagicPacketLayout() {
+        let mac: [UInt8] = [1, 2, 3, 4, 5, 6]
+        let packet = WakeOnLAN.magicPacket(mac)
+        XCTAssertEqual(packet.count, 102)
+        XCTAssertEqual(Array(packet[0..<6]), [UInt8](repeating: 0xFF, count: 6))
+        for i in 0..<16 { XCTAssertEqual(Array(packet[(6 + i * 6)..<(12 + i * 6)]), mac) }
+    }
+}

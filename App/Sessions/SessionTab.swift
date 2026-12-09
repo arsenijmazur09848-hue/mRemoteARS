@@ -33,6 +33,10 @@ final class SessionTab: Identifiable {
     var exitCode: Int32?
     /// Shown in a window of its own instead of the main window's tab bar.
     var isDetached = false
+    /// Waking the machine with Wake-on-LAN before connecting; nil otherwise.
+    var wake: WakeState?
+    /// Runs the wake-and-wait. Cancelled with the tab.
+    @ObservationIgnored var wakeTask: Task<Void, Never>?
 
     /// The terminal for ssh/sftp tabs. Not observed: it is an AppKit object the tab owns.
     @ObservationIgnored var terminal: TerminalSession?
@@ -65,10 +69,26 @@ final class SessionTab: Identifiable {
 
     /// Stop whatever runs in the tab.
     func terminate() {
+        wakeTask?.cancel()
+        wakeTask = nil
+        wake = nil
         terminal?.terminate()
         terminal = nil
         rdp?.terminate()
         rdp = nil
+    }
+
+    struct WakeState: Equatable {
+        enum Phase: Equatable {
+            /// Seeing whether it is already up.
+            case checking
+            /// Magic packet sent; waiting for the port to open.
+            case waking
+            case failed(String)
+        }
+        var phase: Phase
+        let started = Date()
+        let port: Int
     }
 
     /// The title to show, given the connection's current name (nil if it was deleted).

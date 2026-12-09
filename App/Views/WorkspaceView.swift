@@ -169,6 +169,9 @@ struct SessionContent: View {
         // isEnded is read here on purpose: a reconnect swaps tab.terminal (not observed)
         // and flips isEnded, which brings this body back with the new terminal.
         let ended = tab.isEnded
+        if let wake = tab.wake {
+            WakingView(tab: tab, wake: wake)
+        } else {
         switch tab.kind {
         case .ssh, .sftp, .tool:
             if let terminal = tab.terminal {
@@ -181,6 +184,8 @@ struct SessionContent: View {
                 .overlay(alignment: .top) {
                     if ended { EndedBanner(tab: tab) }
                 }
+            } else if ended {
+                EndedBanner(tab: tab).frame(maxHeight: .infinity, alignment: .top)
             }
         case .rdp:
             if let rdp = tab.rdp {
@@ -188,8 +193,53 @@ struct SessionContent: View {
                     .overlay(alignment: .top) {
                         if ended { EndedBanner(tab: tab) }
                     }
+            } else if ended {
+                // Waking cancelled, or the password prompt dismissed: nothing to show yet.
+                EndedBanner(tab: tab).frame(maxHeight: .infinity, alignment: .top)
             }
         }
+        }
+    }
+}
+
+/// Shown in a tab while its machine is being woken with Wake-on-LAN.
+private struct WakingView: View {
+    @Environment(SessionManager.self) private var sessions
+    let tab: SessionTab
+    let wake: SessionTab.WakeState
+
+    var body: some View {
+        VStack(spacing: 14) {
+            switch wake.phase {
+            case .checking, .waking:
+                ProgressView().controlSize(.large)
+                Text(L(wake.phase == .checking ? "Wake.Checking" : "Wake.Waking", sessions.title(of: tab)))
+                    .font(.title3)
+                TimelineView(.periodic(from: wake.started, by: 1)) { context in
+                    Text(L("Wake.WaitingPort", wake.port, Int(context.date.timeIntervalSince(wake.started))))
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                }
+                HStack {
+                    Button(L("Wake.ConnectNow")) { sessions.connectNow(tab) }
+                    Button(L("Common.Cancel")) { sessions.cancelWake(tab) }
+                }
+                .padding(.top, 6)
+            case .failed(let message):
+                Image(systemName: "powersleep").font(.system(size: 40)).foregroundStyle(.secondary)
+                Text(L("Wake.FailedTitle")).font(.title3)
+                Text(message).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 440)
+                HStack {
+                    Button(L("Wake.Retry")) { sessions.reconnect(tab) }
+                    Button(L("Wake.ConnectAnyway")) { sessions.connectNow(tab) }
+                    Button(L("Session.Close")) { sessions.close(tab) }
+                }
+                .padding(.top, 6)
+            }
+        }
+        .padding(30)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 }
 

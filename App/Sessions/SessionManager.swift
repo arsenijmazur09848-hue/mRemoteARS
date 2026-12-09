@@ -105,7 +105,7 @@ final class SessionManager {
         open(.sftp, node)
     }
 
-    private func open(_ kind: SessionTab.Kind, _ node: MRNGNode, select: Bool = true) {
+    private func open(_ kind: SessionTab.Kind, _ node: MRNGNode, select: Bool = true, wake: Bool = true) {
         // A dead tab of the same connection comes back to life in place instead of a
         // second tab appearing next to it. A live one is left alone: opening again while
         // connected means another session.
@@ -115,7 +115,7 @@ final class SessionManager {
         }
         let panel = node.panel.isEmpty ? "General" : node.panel
         let tab = SessionTab(kind: kind, node: node, panel: panel)
-        start(tab, node: node)
+        start(tab, node: node, wake: wake)
         tabs.append(tab)
         if select {
             selectedPanel = panel
@@ -124,7 +124,17 @@ final class SessionManager {
         schedulePersist()
     }
 
-    private func start(_ tab: SessionTab, node: MRNGNode) {
+    /// Start a tab's session — first waking the machine when the connection asks for it.
+    private func start(_ tab: SessionTab, node: MRNGNode, wake: Bool = true) {
+        if wake, tab.kind != .tool, node.wakeOnConnect, let mac = node.wakeMACBytes {
+            beginWake(tab, node: node, mac: mac)
+        } else {
+            launch(tab, node: node)
+        }
+    }
+
+    private func launch(_ tab: SessionTab, node: MRNGNode) {
+        tab.wake = nil
         tab.isEnded = false
         tab.exitCode = nil
         let token = UUID()
@@ -178,7 +188,7 @@ final class SessionManager {
                                      // Learned that the server needs the legacy graphics
                                      // path: start over on it.
                                      guard let self, let tab, tab.runToken == token else { return }
-                                     DispatchQueue.main.async { self.reconnect(tab) }
+                                     DispatchQueue.main.async { self.reconnect(tab, wake: false) }
                                  })
         }
     }
@@ -243,15 +253,102 @@ final class SessionManager {
         if prefs.closeTabOnExit { close(tab) }
     }
 
+    // MARK: - Wake-on-LAN
+
+    /// How long to wait for a woken machine's port to open.
+    private let wakeTimeout: TimeInterval = 180
+
+    /// Wake the machine behind a connection without opening anything.
+    func wake(_ node: MRNGNode) {
+        guard let mac = node.wakeMACBytes else {
+            Alerts.info(L("Wake.NoMACTitle"), L("Wake.NoMACBody", node.name))
+            return
+        }
+        do {
+            try WakeOnLAN.send(mac: mac, to: node.wakeBroadcast)
+        } catch {
+            Alerts.info(L("Wake.FailedTitle"), Self.describe(error))
+        }
+    }
+
+    /// Show the waking screen in the tab, wake the machine if it is not up, wait until its
+    /// RDP/SSH port answers, then connect.
+    private func beginWake(_ tab: SessionTab, node: MRNGNode, mac: [UInt8]) {
+        tab.terminate()
+        tab.isEnded = false
+        tab.exitCode = nil
+        let token = UUID()
+        tab.runToken = token
+        let host = node.hostname, port = node.port, target = node.wakeBroadcast, timeout = wakeTimeout
+        tab.wake = SessionTab.WakeState(phase: .checking, port: port)
+
+        tab.wakeTask = Task { [weak self, weak tab] in
+            // Already on: connect straight away.
+            var up = await WakeOnLAN.isListening(host: host, port: port, timeout: 1.5)
+            if !up {
+                guard let tab, tab.runToken == token, !Task.isCancelled else { return }
+                do {
+                    try WakeOnLAN.send(mac: mac, to: target)
+                } catch {
+                    tab.wake?.phase = .failed(Self.describe(error))
+                    return
+                }
+                tab.wake?.phase = .waking
+                let deadline = Date().addingTimeInterval(timeout)
+                var lastSent = Date()
+                while !up, Date() < deadline {
+                    try? await Task.sleep(for: .seconds(2))
+                    if Task.isCancelled || tab.runToken != token { return }
+                    up = await WakeOnLAN.isListening(host: host, port: port, timeout: 2)
+                    // A packet can be missed while the card is still settling: send again now and then.
+                    if !up, Date().timeIntervalSince(lastSent) > 20 {
+                        try? WakeOnLAN.send(mac: mac, to: target)
+                        lastSent = Date()
+                    }
+                }
+                if !up {
+                    tab.wake?.phase = .failed(L("Wake.Timeout", Int(timeout / 60), host, port))
+                    return
+                }
+                // The port opens a moment before the service is fully ready to log in.
+                try? await Task.sleep(for: .seconds(3))
+            }
+            guard let self, let tab, tab.runToken == token, !Task.isCancelled else { return }
+            self.launch(tab, node: self.node(for: tab) ?? node)
+        }
+    }
+
+    /// Stop waiting and connect now.
+    func connectNow(_ tab: SessionTab) {
+        guard let node = node(for: tab) else { return }
+        tab.terminate()
+        launch(tab, node: node)
+    }
+
+    /// Stop waiting; the tab shows as ended.
+    func cancelWake(_ tab: SessionTab) {
+        tab.terminate()
+        tab.isEnded = true
+    }
+
+    private static func describe(_ error: Error) -> String {
+        switch error as? WakeOnLAN.Failure {
+        case .badMAC?: return L("Wake.BadMAC")
+        case .cannotResolve(let host)?: return L("Wake.CannotResolve", host)
+        case .socket(let code)?: return String(cString: strerror(code))
+        case nil: return error.localizedDescription
+        }
+    }
+
     // MARK: - Tab actions
 
-    func reconnect(_ tab: SessionTab) {
+    func reconnect(_ tab: SessionTab, wake: Bool = true) {
         guard let node = node(for: tab) else {
             Alerts.info(L("Session.NodeGoneTitle"), L("Session.NodeGoneBody", tab.nameSnapshot))
             return
         }
         tab.terminate()
-        start(tab, node: node)
+        start(tab, node: node, wake: wake)
         selectedPanel = tab.panel
         selectedTabID = tab.id
     }
@@ -438,7 +535,7 @@ final class SessionManager {
         for item in state.items {
             guard let node = store.node(id: item.nodeID), node.kind != .unsupported,
                   item.kind == .rdp ? node.kind == .rdp : node.kind == .ssh else { continue }
-            open(item.kind, node, select: false)
+            open(item.kind, node, select: false, wake: false)
         }
         if let i = state.selected, tabs.indices.contains(i) { select(tabs[i]) } else if let first = tabs.first { select(first) }
     }
