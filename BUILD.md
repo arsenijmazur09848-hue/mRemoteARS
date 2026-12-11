@@ -13,11 +13,12 @@ eval "$(/opt/homebrew/bin/brew shellenv)"
 Then:
 
 ```bash
-brew install xcodegen freerdp
+brew install xcodegen freerdp openssl@3
 ```
 
 `freerdp` provides FreeRDP 3 (`libfreerdp3`, `libfreerdp-client3`, `libwinpr3`) under
-`/opt/homebrew/opt/freerdp`; the paths are set in `project.yml`.
+`/opt/homebrew/opt/freerdp`; `openssl@3` provides the headers FreeRDP includes. The paths are
+set in `project.yml`.
 
 ## Generate the project and build
 
