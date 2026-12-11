@@ -215,7 +215,7 @@ private struct RemoteFilesBar: View {
                 content(offer)
             }
             .padding(.horizontal, 14).padding(.vertical, 9)
-            .frame(maxWidth: 640)
+            .frame(maxWidth: 760)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
             .shadow(radius: 6, y: 2)
             .padding(12)
@@ -234,6 +234,8 @@ private struct RemoteFilesBar: View {
             }
             Spacer(minLength: 8)
             // No Return shortcut: Return belongs to the Windows session under the bar.
+            Button(L("Files.ToMacClipboard")) { transfer.copyToMacClipboard() }
+                .help(L("Files.ToMacClipboardHelp"))
             Button(L("Files.SaveToDownloads")) { transfer.save(to: RemoteFileTransfer.downloadsFolder) }
             Button(L("Files.SaveTo")) { transfer.chooseFolderAndSave(window: NSApp.keyWindow) }
             closeButton
@@ -241,7 +243,8 @@ private struct RemoteFilesBar: View {
             ProgressView(value: total.map { $0 > 0 ? min(1, Double(done) / Double($0)) : 1 } ?? nil)
                 .progressViewStyle(.circular).controlSize(.small)
             VStack(alignment: .leading, spacing: 3) {
-                Text(file.isEmpty ? L("Files.Starting") : L("Files.Copying", file, index, count))
+                Text(file.isEmpty ? L("Files.Starting")
+                     : L(transfer.mode == .clipboard ? "Files.Preparing" : "Files.Copying", file, index, count))
                     .font(.callout).lineLimit(1).truncationMode(.middle)
                 if let total, total > 0 {
                     ProgressView(value: min(1, Double(done) / Double(total)))
@@ -255,10 +258,15 @@ private struct RemoteFilesBar: View {
             Button(L("Common.Cancel")) { transfer.cancel() }
         case .finished(let folder, _, let count):
             Image(systemName: "checkmark.circle.fill").font(.title3).foregroundStyle(.green)
-            Text(L("Files.Saved", count, FileManager.default.displayName(atPath: folder.path)))
-                .font(.callout).lineLimit(1)
-            Spacer(minLength: 8)
-            Button(L("Files.ShowInFinder")) { transfer.reveal() }
+            if transfer.mode == .clipboard {
+                Text(L("Files.ReadyToPaste")).font(.callout).lineLimit(1)
+                Spacer(minLength: 8)
+            } else {
+                Text(L("Files.Saved", count, FileManager.default.displayName(atPath: folder.path)))
+                    .font(.callout).lineLimit(1)
+                Spacer(minLength: 8)
+                Button(L("Files.ShowInFinder")) { transfer.reveal() }
+            }
             closeButton
         case .failed(let message):
             Image(systemName: "exclamationmark.triangle.fill").font(.title3).foregroundStyle(.orange)

@@ -64,8 +64,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         MainActor.assumeIsolated {
-            (AppDelegate.store?.confirmDiscardIfDirty() ?? true) ? .terminateNow : .terminateCancel
+            let ok = AppDelegate.store?.confirmDiscardIfDirty() ?? true
+            if ok { RemoteClipboard.isTerminating = true }
+            return ok ? .terminateNow : .terminateCancel
         }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        MainActor.assumeIsolated { RemoteClipboard.cleanCache() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

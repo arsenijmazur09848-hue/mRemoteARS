@@ -58,6 +58,11 @@ final class Preferences {
     var rdpOptionAsAlt: Bool { didSet { defaults.set(rdpOptionAsAlt, forKey: Keys.rdpOptionAsAlt) } }
     /// Desktop in Retina pixels (sharp) instead of points (half the data, larger UI).
     var rdpRetina: Bool { didSet { defaults.set(rdpRetina, forKey: Keys.rdpRetina) } }
+    /// Files copied in Windows up to this many MB go to the Mac clipboard by themselves
+    /// (⌘V in Finder works); 0 = only with the button.
+    var rdpClipboardFilesLimitMB: Int {
+        didSet { defaults.set(rdpClipboardFilesLimitMB, forKey: Keys.rdpClipboardFilesLimitMB) }
+    }
     /// Default folder shared with sessions whose connection has "Share a folder" on.
     var rdpSharedFolder: String { didSet { defaults.set(rdpSharedFolder, forKey: Keys.rdpSharedFolder) } }
 
@@ -105,6 +110,7 @@ final class Preferences {
         static let rdpCommandAsCtrl = "rdpCommandAsCtrl"
         static let rdpOptionAsAlt = "rdpOptionAsAlt"
         static let rdpRetina = "rdpRetina"
+        static let rdpClipboardFilesLimitMB = "rdpClipboardFilesLimitMB"
         static let rdpSharedFolder = "rdpSharedFolder"
         static let externalTools = "externalTools"
     }
@@ -127,6 +133,7 @@ final class Preferences {
             Keys.rdpCommandAsCtrl: "both",
             Keys.rdpOptionAsAlt: true,
             Keys.rdpRetina: true,
+            Keys.rdpClipboardFilesLimitMB: 500,
             Keys.rdpSharedFolder: "",
         ])
         showProtocol = defaults.bool(forKey: Keys.showProtocol)
@@ -145,6 +152,7 @@ final class Preferences {
         rdpCommandAsCtrl = defaults.string(forKey: Keys.rdpCommandAsCtrl) ?? "both"
         rdpOptionAsAlt = defaults.bool(forKey: Keys.rdpOptionAsAlt)
         rdpRetina = defaults.bool(forKey: Keys.rdpRetina)
+        rdpClipboardFilesLimitMB = defaults.integer(forKey: Keys.rdpClipboardFilesLimitMB)
         rdpSharedFolder = defaults.string(forKey: Keys.rdpSharedFolder) ?? ""
         if let data = defaults.data(forKey: Keys.externalTools),
            let tools = try? JSONDecoder().decode([ExternalTool].self, from: data) {

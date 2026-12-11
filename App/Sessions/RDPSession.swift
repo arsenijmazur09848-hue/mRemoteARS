@@ -814,8 +814,12 @@ final class RemoteFileTransfer {
         case cancelled
     }
 
+    enum Mode { case save, clipboard }
+
     private(set) var offer: Offer?
     private(set) var phase: Phase = .idle
+    /// What the running (or last) copy is for: a folder the user chose, or the Mac clipboard.
+    private(set) var mode: Mode = .save
     /// The bar is hidden (closed by the user, or the offer went stale).
     var hidden = true
 
@@ -834,8 +838,35 @@ final class RemoteFileTransfer {
 
     func receive(_ files: [RDPRemoteFile], from client: RDPClient) {
         guard !files.isEmpty else { return }
-        if isRunning { queued = (files, client); return }
+        if isRunning {
+            queued = (files, client)
+            // The Mac clipboard follows the newest Windows copy; a save the user asked for
+            // runs to its end.
+            if mode == .clipboard { flag.set() }
+            return
+        }
         adopt(files, from: client)
+        copyToMacClipboardIfSmall()
+    }
+
+    /// Small copies go straight to the Mac clipboard, the limit being a setting: then ⌘V in
+    /// Finder simply works. Bigger ones wait for a button, so copying a folder of films
+    /// between two Windows folders does not pull it across the network for nothing.
+    private func copyToMacClipboardIfSmall() {
+        let limitMB = Preferences.shared.rdpClipboardFilesLimitMB
+        guard limitMB > 0, let offer, let total = offer.totalBytes, total <= Int64(limitMB) << 20 else { return }
+        copyToMacClipboard()
+    }
+
+    /// The copied files go on the Mac clipboard at once, promised; they are fetched into a
+    /// cache folder now, and a paste that comes before they arrive waits for them.
+    func copyToMacClipboard() {
+        guard let offer, let client, !isRunning else { return }
+        let folder = RemoteClipboard.shared.newCacheFolder()
+        let plan = Self.plan(offer.files, into: folder)
+        guard !plan.topLevel.isEmpty else { return }
+        RemoteClipboard.shared.publish(plan.topLevel, folder: folder, client: client)
+        start(plan, folder: folder, mode: .clipboard)
     }
 
     /// Windows copied something else: an offer from an older copy is out of date for the
@@ -894,13 +925,19 @@ final class RemoteFileTransfer {
     }
 
     func save(to folder: URL) {
-        guard let offer, let client, !isRunning else { return }
+        guard let offer, !isRunning else { return }
         lastFolder = folder
         let plan = Self.plan(offer.files, into: folder)
         guard !plan.files.isEmpty || !plan.directories.isEmpty else {
             phase = .failed(L("Files.NothingToSave"))
             return
         }
+        start(plan, folder: folder, mode: .save)
+    }
+
+    private func start(_ plan: Plan, folder: URL, mode: Mode) {
+        guard let offer, let client else { return }
+        self.mode = mode
         let flag = CancelFlag()
         self.flag = flag
         hideWork?.cancel()
@@ -910,7 +947,8 @@ final class RemoteFileTransfer {
         let total = offer.totalBytes
         // RDPClient guards its own state; it is used from this one copy thread meanwhile.
         nonisolated(unsafe) let rdp = client
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        // Not above the RDP thread it waits on: a higher class waiting on it is a priority inversion.
+        DispatchQueue.global(qos: .utility).async { [weak self] in
             let outcome = Self.run(plan, total: total, client: rdp, flag: flag) { progress in
                 DispatchQueue.main.async { MainActor.assumeIsolated { self?.progress(progress, flag: flag) } }
             }
@@ -933,6 +971,10 @@ final class RemoteFileTransfer {
     }
 
     private func finish(_ outcome: Outcome, plan: Plan, folder: URL) {
+        if mode == .clipboard {
+            if case .done = outcome { RemoteClipboard.shared.markReady(folder) }
+            else { RemoteClipboard.shared.markFailed(folder) }
+        }
         switch outcome {
         case .done:
             phase = .finished(folder: folder, items: plan.topLevel, count: plan.files.count)
@@ -942,7 +984,7 @@ final class RemoteFileTransfer {
                 self.phase = .idle
             }
             hideWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: work)
+            DispatchQueue.main.asyncAfter(deadline: .now() + (mode == .clipboard ? 6 : 15), execute: work)
         case .cancelled:
             phase = .cancelled
         case .failed(let message):
@@ -952,6 +994,7 @@ final class RemoteFileTransfer {
         if let queued {
             self.queued = nil
             adopt(queued.files, from: queued.client)
+            copyToMacClipboardIfSmall()
         }
     }
 
@@ -1112,4 +1155,94 @@ final class CancelFlag: @unchecked Sendable {
     private var value = false
     var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
     func set() { lock.lock(); value = true; lock.unlock() }
+}
+
+// MARK: - Files from Windows on the Mac clipboard
+
+/// Puts files copied in Windows on the Mac clipboard as promises: Finder's Paste is
+/// available at once, and the file URLs are handed over when something actually reads
+/// them — straight away when the copy into the cache has finished, otherwise as soon as it
+/// does (the app keeps running meanwhile, progress included).
+@MainActor
+final class RemoteClipboard: NSObject, NSPasteboardItemDataProvider {
+    static let shared = RemoteClipboard()
+    /// Set while the app quits: promises not kept by then are given up, not waited for.
+    static var isTerminating = false
+
+    nonisolated private static let entryType = NSPasteboard.PasteboardType("com.arsenij.MyRemote.remote-entry")
+    private enum State { case pending, ready, failed }
+
+    private var folder: URL?
+    private var urls: [URL] = []
+    private var state: State = .failed
+
+    static var cacheRoot: URL {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(Bundle.main.bundleIdentifier ?? "mRemoteARS")
+            .appendingPathComponent("RemoteClipboard")
+    }
+
+    func newCacheFolder() -> URL {
+        let dir = Self.cacheRoot.appendingPathComponent(UUID().uuidString)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    /// `urls`: what was copied, as it will be named inside `folder` once fetched.
+    func publish(_ urls: [URL], folder: URL, client: RDPClient) {
+        let items = urls.indices.map { i -> NSPasteboardItem in
+            let item = NSPasteboardItem()
+            item.setString(String(i), forType: Self.entryType)
+            item.setDataProvider(self, forTypes: [.fileURL])
+            return item
+        }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.writeObjects(items)
+        // Our own write: not to be offered back to Windows as a Mac copy.
+        client.noteOwnPasteboardWrite()
+        let previous = self.folder
+        self.folder = folder
+        self.urls = urls
+        state = .pending
+        // The clipboard no longer points into the previous copy.
+        if let previous, previous != folder { try? FileManager.default.removeItem(at: previous) }
+    }
+
+    func markReady(_ folder: URL) { if folder == self.folder { state = .ready } }
+    func markFailed(_ folder: URL) { if folder == self.folder { state = .failed } }
+
+    nonisolated func pasteboard(_ pasteboard: NSPasteboard?, item: NSPasteboardItem,
+                                provideDataForType type: NSPasteboard.PasteboardType) {
+        MainActor.assumeIsolated { provide(item, type: type) }
+    }
+
+    nonisolated func pasteboardFinishedWithDataProvider(_ pasteboard: NSPasteboard) {}
+
+    private func provide(_ item: NSPasteboardItem, type: NSPasteboard.PasteboardType) {
+        guard type == .fileURL, let s = item.string(forType: Self.entryType), let i = Int(s),
+              urls.indices.contains(i) else { return }
+        let url = urls[i]
+        let deadline = Date().addingTimeInterval(30 * 60)
+        while state == .pending, !Self.isTerminating, Date() < deadline {
+            RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        }
+        guard state == .ready, FileManager.default.fileExists(atPath: url.path) else { return }
+        item.setString(url.absoluteString, forType: .fileURL)
+    }
+
+    /// At launch: copies left from earlier runs go, except the one the clipboard still
+    /// points into (it survives quitting once its files have arrived).
+    static func cleanCache() {
+        let fm = FileManager.default
+        guard let dirs = try? fm.contentsOfDirectory(at: cacheRoot, includingPropertiesForKeys: nil) else { return }
+        var keep = Set<String>()
+        let pb = NSPasteboard.general
+        if pb.types?.contains(.fileURL) == true,
+           let urls = pb.readObjects(forClasses: [NSURL.self],
+                                     options: [.urlReadingFileURLsOnly: true]) as? [URL] {
+            for u in urls { keep.insert(u.deletingLastPathComponent().standardizedFileURL.path) }
+        }
+        for d in dirs where !keep.contains(d.standardizedFileURL.path) { try? fm.removeItem(at: d) }
+    }
 }

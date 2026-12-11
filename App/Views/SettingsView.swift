@@ -109,6 +109,15 @@ private struct SessionSettings: View {
                     }
                 }
                 Text(L("Settings.SharedFolderHint")).font(.callout).foregroundStyle(.secondary)
+                Picker(L("Settings.ClipboardFiles"), selection: $prefs.rdpClipboardFilesLimitMB) {
+                    Text(L("Settings.ClipboardFilesOff")).tag(0)
+                    ForEach([100, 500, 2048], id: \.self) { mb in
+                        Text(L("Settings.ClipboardFilesUpTo",
+                               ByteCountFormatter.string(fromByteCount: Int64(mb) << 20, countStyle: .binary)))
+                            .tag(mb)
+                    }
+                }
+                Text(L("Settings.ClipboardFilesHint")).font(.callout).foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)
