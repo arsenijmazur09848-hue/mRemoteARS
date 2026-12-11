@@ -248,6 +248,17 @@ static void core_onLegacyGraphicsSuggested(void *ctx) {
     });
 }
 
+// Remote copied something: tell the app, so a file offer from an older copy can go away.
+static void core_onClipboardRemoteFormats(void *ctx, bool hasText, bool hasImage) {
+    (void)hasText; (void)hasImage;
+    RDPClient *self = (__bridge RDPClient *)ctx;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        id<RDPClientDelegate> d = self.delegate;
+        if ([d respondsToSelector:@selector(rdpClientRemoteClipboardDidChange:)])
+            [d rdpClientRemoteClipboardDidChange:self];
+    });
+}
+
 // Remote pasted (wants our clipboard) -> answer from the local pasteboard.
 static void core_onClipboardDataRequested(void *ctx, uint32_t formatId) {
     RDPClient *self = (__bridge RDPClient *)ctx;
@@ -354,6 +365,7 @@ static void core_onClipboardChannelClosed(void *ctx) {
         .onImage = core_onImage,
         .onDisconnected = core_onDisconnected,
         .onReconnecting = core_onReconnecting,
+        .onClipboardRemoteFormats = core_onClipboardRemoteFormats,
         .onClipboardRemoteData = core_onClipboardRemoteData,
         .onClipboardDataRequested = core_onClipboardDataRequested,
         .onClipboardFilesRequested = core_onClipboardFilesRequested,

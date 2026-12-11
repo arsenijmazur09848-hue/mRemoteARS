@@ -193,12 +193,105 @@ struct SessionContent: View {
                     .overlay(alignment: .top) {
                         if ended { EndedBanner(tab: tab) }
                     }
+                    .overlay(alignment: .bottom) {
+                        RemoteFilesBar(transfer: rdp.files)
+                    }
             } else if ended {
                 // Waking cancelled, or the password prompt dismissed: nothing to show yet.
                 EndedBanner(tab: tab).frame(maxHeight: .infinity, alignment: .top)
             }
         }
         }
+    }
+}
+
+/// Files copied in the Windows session: what they are, saving them, and the progress.
+private struct RemoteFilesBar: View {
+    let transfer: RemoteFileTransfer
+
+    var body: some View {
+        if !transfer.hidden, let offer = transfer.offer {
+            HStack(spacing: 12) {
+                content(offer)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 9)
+            .frame(maxWidth: 640)
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+            .shadow(radius: 6, y: 2)
+            .padding(12)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+
+    @ViewBuilder
+    private func content(_ offer: RemoteFileTransfer.Offer) -> some View {
+        switch transfer.phase {
+        case .idle:
+            Image(systemName: "doc.on.clipboard").font(.title3).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(L("Files.Copied")).font(.callout.weight(.semibold))
+                Text(summary(offer)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            // No Return shortcut: Return belongs to the Windows session under the bar.
+            Button(L("Files.SaveToDownloads")) { transfer.save(to: RemoteFileTransfer.downloadsFolder) }
+            Button(L("Files.SaveTo")) { transfer.chooseFolderAndSave(window: NSApp.keyWindow) }
+            closeButton
+        case .running(let done, let total, let file, let index, let count):
+            ProgressView(value: total.map { $0 > 0 ? min(1, Double(done) / Double($0)) : 1 } ?? nil)
+                .progressViewStyle(.circular).controlSize(.small)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(file.isEmpty ? L("Files.Starting") : L("Files.Copying", file, index, count))
+                    .font(.callout).lineLimit(1).truncationMode(.middle)
+                if let total, total > 0 {
+                    ProgressView(value: min(1, Double(done) / Double(total)))
+                    Text(L("Files.Progress", bytes(done), bytes(total)))
+                        .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                } else {
+                    Text(bytes(done)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                }
+            }
+            Spacer(minLength: 8)
+            Button(L("Common.Cancel")) { transfer.cancel() }
+        case .finished(let folder, _, let count):
+            Image(systemName: "checkmark.circle.fill").font(.title3).foregroundStyle(.green)
+            Text(L("Files.Saved", count, FileManager.default.displayName(atPath: folder.path)))
+                .font(.callout).lineLimit(1)
+            Spacer(minLength: 8)
+            Button(L("Files.ShowInFinder")) { transfer.reveal() }
+            closeButton
+        case .failed(let message):
+            Image(systemName: "exclamationmark.triangle.fill").font(.title3).foregroundStyle(.orange)
+            Text(message).font(.callout).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button(L("Wake.Retry")) { transfer.retry() }
+            closeButton
+        case .cancelled:
+            Image(systemName: "xmark.circle").font(.title3).foregroundStyle(.secondary)
+            Text(L("Files.Cancelled")).font(.callout)
+            Spacer(minLength: 8)
+            Button(L("Wake.Retry")) { transfer.retry() }
+            closeButton
+        }
+    }
+
+    private var closeButton: some View {
+        Button { transfer.dismiss() } label: { Image(systemName: "xmark") }
+            .buttonStyle(.borderless)
+            .help(L("Files.Hide"))
+    }
+
+    private func summary(_ offer: RemoteFileTransfer.Offer) -> String {
+        let names = offer.files.compactMap { f -> String? in
+            let parts = f.remotePath.split(whereSeparator: { $0 == "\\" || $0 == "/" })
+            return parts.count == 1 ? String(parts[0]) : nil
+        }
+        let what = names.count == 1 ? names[0] : L("Files.Count", offer.fileCount)
+        return offer.totalBytes.map { "\(what) · \(bytes($0))" } ?? what
+    }
+
+    private func bytes(_ n: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: n, countStyle: .file)
     }
 }
 

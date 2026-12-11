@@ -46,6 +46,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)rdpClientDidResetCursor:(RDPClient *)client;
 /// Files were copied in the remote session. Called on the main thread.
 - (void)rdpClient:(RDPClient *)client didCopyRemoteFiles:(NSArray<RDPRemoteFile *> *)files;
+/// Something new was copied in the remote session (any format). Called on the main thread,
+/// before the file list of that copy, if it has one.
+- (void)rdpClientRemoteClipboardDidChange:(RDPClient *)client;
 /// The RD Gateway sent a message to show. Called on the main thread; call `reply` once —
 /// YES to go on, NO to abandon the connection. When `consentRequired` is NO there is
 /// nothing to refuse and the answer is ignored. Without this method every message is
@@ -102,10 +105,12 @@ NS_ASSUME_NONNULL_BEGIN
 // and the main thread may be needed meanwhile. They fail on timeout, on a refused request,
 // and when the session or its clipboard channel goes away.
 - (nullable NSNumber *)sizeOfRemoteFileAtIndex:(uint32_t)index lock:(uint32_t)clipDataId
-                                         error:(NSError **)error;
+                                         error:(NSError **)error
+    NS_SWIFT_NAME(remoteFileSize(index:lock:));
 - (nullable NSData *)readRemoteFileAtIndex:(uint32_t)index offset:(uint64_t)offset
                                     length:(uint32_t)length lock:(uint32_t)clipDataId
-                                     error:(NSError **)error;
+                                     error:(NSError **)error
+    NS_SWIFT_NAME(readRemoteFile(index:offset:length:lock:));
 /// Release a lock taken for a remote file list (see RDPRemoteFile.clipDataId).
 - (void)unlockRemoteClipboard:(uint32_t)clipDataId;
 /// Bracket a transfer of remote clipboard files. While one runs (and for a few seconds

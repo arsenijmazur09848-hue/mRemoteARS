@@ -5,6 +5,7 @@
 
 import AppKit
 import Carbon.HIToolbox
+import Observation
 import MRCore
 
 /// The RDP desktop of one tab. Like TerminalSession, it belongs to the tab and outlives
@@ -16,14 +17,20 @@ import MRCore
 @MainActor
 final class RDPSession {
     let view: ARSRDPView
+    /// Files copied in the Windows session, and saving them to the Mac.
+    let files = RemoteFileTransfer()
 
     init(launch: RDPLaunchInfo, onEnded: @escaping () -> Void, onNeedsReconnect: @escaping () -> Void) {
         view = ARSRDPView(launch: launch)
         view.onEnded = onEnded
         view.onNeedsReconnect = onNeedsReconnect
+        view.fileTransfer = files
     }
 
-    func terminate() { view.stop() }
+    func terminate() {
+        files.cancel()
+        view.stop()
+    }
     func sendCtrlAltDel() { view.sendCtrlAltDel() }
 }
 
@@ -46,6 +53,7 @@ enum LegacyGraphicsHosts {
 final class ARSRDPView: NSView, RDPClientDelegate {
     var onEnded: (() -> Void)?
     var onNeedsReconnect: (() -> Void)?
+    weak var fileTransfer: RemoteFileTransfer?
 
     private let launch: RDPLaunchInfo
     private var client: RDPClient?
@@ -334,6 +342,14 @@ final class ARSRDPView: NSView, RDPClientDelegate {
     }
 
     func rdpClientDidResetCursor(_ client: RDPClient) { applyCursor(nil) }
+
+    func rdpClient(_ client: RDPClient, didCopy files: [RDPRemoteFile]) {
+        fileTransfer?.receive(files, from: client)
+    }
+
+    func rdpClientRemoteClipboardDidChange(_ client: RDPClient) {
+        fileTransfer?.remoteClipboardChanged()
+    }
 
     func rdpClient(_ client: RDPClient, gatewayMessage message: String,
                    consentRequired: Bool, reply: @escaping (Bool) -> Void) {
@@ -770,4 +786,330 @@ enum KeyboardLayoutID {
     static var keyboardIsISO: Bool {
         KBGetLayoutType(Int16(LMGetKbdType())) == UInt32(kKeyboardISO)
     }
+}
+
+// MARK: - Files copied in the Windows session
+
+/// Files copied in Windows (Ctrl+C in Explorer) reach the Mac as a list of names and sizes;
+/// their contents travel over the clipboard channel only when the user saves them, a chunk
+/// at a time. The list is locked on the server when it is announced, so it stays readable
+/// after the Windows clipboard moves on.
+@MainActor
+@Observable
+final class RemoteFileTransfer {
+    struct Offer {
+        let files: [RDPRemoteFile]
+        /// Regular files (folders are not counted).
+        let fileCount: Int
+        /// Bytes of all files; nil when the server left some sizes out.
+        let totalBytes: Int64?
+        let lock: UInt32
+    }
+
+    enum Phase: Equatable {
+        case idle
+        case running(done: Int64, total: Int64?, file: String, index: Int, count: Int)
+        case finished(folder: URL, items: [URL], count: Int)
+        case failed(String)
+        case cancelled
+    }
+
+    private(set) var offer: Offer?
+    private(set) var phase: Phase = .idle
+    /// The bar is hidden (closed by the user, or the offer went stale).
+    var hidden = true
+
+    var isRunning: Bool { if case .running = phase { return true }; return false }
+
+    @ObservationIgnored private weak var client: RDPClient?
+    @ObservationIgnored private var flag = CancelFlag()
+    /// A list that came while a copy was running: offered when it ends.
+    @ObservationIgnored private var queued: (files: [RDPRemoteFile], client: RDPClient)?
+    @ObservationIgnored private var hideWork: DispatchWorkItem?
+    @ObservationIgnored private var lastFolder: URL?
+
+    nonisolated private static let chunk: UInt32 = 1 << 20
+
+    // MARK: Offers
+
+    func receive(_ files: [RDPRemoteFile], from client: RDPClient) {
+        guard !files.isEmpty else { return }
+        if isRunning { queued = (files, client); return }
+        adopt(files, from: client)
+    }
+
+    /// Windows copied something else: an offer from an older copy is out of date for the
+    /// eye, though its lock keeps it readable. A new file list, if any, follows this call.
+    func remoteClipboardChanged() {
+        guard !isRunning else { return }
+        if case .finished = phase { return }   // let the "saved" message finish its time
+        hidden = true
+    }
+
+    private func adopt(_ files: [RDPRemoteFile], from client: RDPClient) {
+        let newLock = files.first?.clipDataId ?? 0
+        if let old = offer, old.lock != 0, old.lock != newLock { self.client?.unlockRemoteClipboard(old.lock) }
+        self.client = client
+        let regular = files.filter { !$0.isDirectory }
+        let sizes = regular.map(\.size)
+        offer = Offer(files: files, fileCount: regular.count,
+                      totalBytes: sizes.contains { $0 < 0 } ? nil : sizes.reduce(0, +),
+                      lock: newLock)
+        hideWork?.cancel()
+        phase = .idle
+        hidden = false
+    }
+
+    func dismiss() {
+        hideWork?.cancel()
+        hidden = true
+        if !isRunning { phase = .idle }
+    }
+
+    // MARK: Saving
+
+    static var downloadsFolder: URL {
+        FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? FileManager.default.homeDirectoryForCurrentUser
+    }
+
+    func chooseFolderAndSave(window: NSWindow?) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = L("Files.SaveHere")
+        panel.directoryURL = Self.downloadsFolder
+        let handler: (NSApplication.ModalResponse) -> Void = { [weak self] response in
+            guard response == .OK, let url = panel.url else { return }
+            self?.save(to: url)
+        }
+        if let window { panel.beginSheetModal(for: window, completionHandler: handler) }
+        else { handler(panel.runModal()) }
+    }
+
+    /// Again, into the folder of the last attempt.
+    func retry() {
+        save(to: lastFolder ?? Self.downloadsFolder)
+    }
+
+    func save(to folder: URL) {
+        guard let offer, let client, !isRunning else { return }
+        lastFolder = folder
+        let plan = Self.plan(offer.files, into: folder)
+        guard !plan.files.isEmpty || !plan.directories.isEmpty else {
+            phase = .failed(L("Files.NothingToSave"))
+            return
+        }
+        let flag = CancelFlag()
+        self.flag = flag
+        hideWork?.cancel()
+        hidden = false
+        phase = .running(done: 0, total: offer.totalBytes, file: "", index: 0, count: plan.files.count)
+        client.beginRemoteFileTransfer()
+        let total = offer.totalBytes
+        // RDPClient guards its own state; it is used from this one copy thread meanwhile.
+        nonisolated(unsafe) let rdp = client
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let outcome = Self.run(plan, total: total, client: rdp, flag: flag) { progress in
+                DispatchQueue.main.async { MainActor.assumeIsolated { self?.progress(progress, flag: flag) } }
+            }
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    rdp.endRemoteFileTransfer()
+                    self?.finish(outcome, plan: plan, folder: folder)
+                }
+            }
+        }
+    }
+
+    func cancel() {
+        flag.set()
+    }
+
+    private func progress(_ p: Phase, flag: CancelFlag) {
+        guard flag === self.flag, isRunning, !flag.isSet else { return }
+        phase = p
+    }
+
+    private func finish(_ outcome: Outcome, plan: Plan, folder: URL) {
+        switch outcome {
+        case .done:
+            phase = .finished(folder: folder, items: plan.topLevel, count: plan.files.count)
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, case .finished = self.phase else { return }
+                self.hidden = true
+                self.phase = .idle
+            }
+            hideWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 15, execute: work)
+        case .cancelled:
+            phase = .cancelled
+        case .failed(let message):
+            phase = .failed(message)
+        }
+        // A list copied in Windows during the copy is offered now.
+        if let queued {
+            self.queued = nil
+            adopt(queued.files, from: queued.client)
+        }
+    }
+
+    func reveal() {
+        guard case .finished(_, let items, _) = phase else { return }
+        NSWorkspace.shared.activateFileViewerSelecting(items)
+    }
+
+    // MARK: The work, off the main thread
+
+    struct Plan: Sendable {
+        struct Item: Sendable {
+            let index: UInt32
+            let lock: UInt32
+            let size: Int64          // -1 = ask the server
+            let modified: Date?
+            let destination: URL
+            let name: String
+        }
+        var directories: [URL] = []
+        var files: [Item] = []
+        /// What was copied, as named on the Mac: shown in Finder at the end.
+        var topLevel: [URL] = []
+    }
+
+    enum Outcome: Sendable {
+        case done, cancelled
+        case failed(String)
+    }
+
+    /// Where each entry goes. Paths come from the server: "..", "." and empty parts are
+    /// dropped, so nothing can land outside the chosen folder. A top-level name already
+    /// taken there gets " 2", " 3"… like a Finder copy, and everything under it follows.
+    static func plan(_ files: [RDPRemoteFile], into folder: URL) -> Plan {
+        var plan = Plan()
+        var renamed: [String: String] = [:]
+        var taken = Set<String>()
+        for f in files {
+            let parts = f.remotePath
+                .split(whereSeparator: { $0 == "\\" || $0 == "/" })
+                .map { $0.replacingOccurrences(of: ":", with: "-") }
+                .filter { !$0.isEmpty && $0 != "." && $0 != ".." }
+            guard let first = parts.first else { continue }
+            let top: String
+            if let r = renamed[first] {
+                top = r
+            } else {
+                top = uniqueName(first, in: folder, taken: taken)
+                renamed[first] = top
+                taken.insert(top)
+                plan.topLevel.append(folder.appendingPathComponent(top))
+            }
+            var url = folder.appendingPathComponent(top)
+            for p in parts.dropFirst() { url.appendPathComponent(p) }
+            if f.isDirectory {
+                plan.directories.append(url)
+            } else {
+                plan.files.append(.init(index: f.index, lock: f.clipDataId, size: f.size,
+                                        modified: f.modified, destination: url, name: parts.last ?? first))
+            }
+        }
+        return plan
+    }
+
+    private static func uniqueName(_ name: String, in folder: URL, taken: Set<String>) -> String {
+        let fm = FileManager.default
+        func free(_ n: String) -> Bool {
+            !taken.contains(n) && !fm.fileExists(atPath: folder.appendingPathComponent(n).path)
+        }
+        if free(name) { return name }
+        let ext = (name as NSString).pathExtension
+        let base = ext.isEmpty ? name : (name as NSString).deletingPathExtension
+        var i = 2
+        while true {
+            let candidate = ext.isEmpty ? "\(base) \(i)" : "\(base) \(i).\(ext)"
+            if free(candidate) { return candidate }
+            i += 1
+        }
+    }
+
+    nonisolated private static func run(_ plan: Plan, total: Int64?, client: RDPClient, flag: CancelFlag,
+                                        report: @escaping (Phase) -> Void) -> Outcome {
+        let fm = FileManager.default
+        var done: Int64 = 0
+        var lastReport = Date.distantPast
+        do {
+            for dir in plan.directories { try fm.createDirectory(at: dir, withIntermediateDirectories: true) }
+            for (i, item) in plan.files.enumerated() {
+                if flag.isSet { return .cancelled }
+                report(.running(done: done, total: total, file: item.name, index: i + 1, count: plan.files.count))
+                lastReport = Date()
+                try fm.createDirectory(at: item.destination.deletingLastPathComponent(),
+                                       withIntermediateDirectories: true)
+                var size = item.size
+                if size < 0 {
+                    size = (try? client.remoteFileSize(index: item.index, lock: item.lock).int64Value) ?? -1
+                }
+                // Into a hidden ".part" file first: a cancelled or broken copy never looks finished.
+                let part = item.destination.deletingLastPathComponent()
+                    .appendingPathComponent(".\(item.destination.lastPathComponent).part")
+                try? fm.removeItem(at: part)
+                guard fm.createFile(atPath: part.path, contents: nil) else {
+                    throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: part.path])
+                }
+                let handle = try FileHandle(forWritingTo: part)
+                var offset: UInt64 = 0
+                do {
+                    while size < 0 || offset < UInt64(size) {
+                        if flag.isSet { break }
+                        let want = size < 0 ? chunk : UInt32(min(UInt64(chunk), UInt64(size) - offset))
+                        let data = try client.readRemoteFile(index: item.index, offset: offset,
+                                                             length: want, lock: item.lock)
+                        if data.isEmpty { break }
+                        try handle.write(contentsOf: data)
+                        offset += UInt64(data.count)
+                        done += Int64(data.count)
+                        if Date().timeIntervalSince(lastReport) > 0.15 {
+                            report(.running(done: done, total: total, file: item.name,
+                                            index: i + 1, count: plan.files.count))
+                            lastReport = Date()
+                        }
+                        if size < 0 && data.count < Int(want) { break }   // short read: the end
+                    }
+                    try handle.close()
+                } catch {
+                    try? handle.close()
+                    try? fm.removeItem(at: part)
+                    throw error
+                }
+                if flag.isSet { try? fm.removeItem(at: part); return .cancelled }
+                if size >= 0 && offset < UInt64(size) {
+                    try? fm.removeItem(at: part)
+                    return .failed(L("Files.Truncated", item.name))
+                }
+                if fm.fileExists(atPath: item.destination.path) { try fm.removeItem(at: item.destination) }
+                try fm.moveItem(at: part, to: item.destination)
+                if let date = item.modified {
+                    try? fm.setAttributes([.modificationDate: date], ofItemAtPath: item.destination.path)
+                }
+            }
+        } catch let error as NSError where error.domain == "com.arsenij.MyRemote.RemoteFiles" {
+            switch error.code {
+            case 11: return .failed(L("Files.Error.Timeout"))
+            case 12: return .failed(L("Files.Error.Refused"))
+            case 13: return .failed(L("Files.Error.Malformed"))
+            default: return .failed(L("Files.Error.Unavailable"))
+            }
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+        return .done
+    }
+}
+
+/// Set from the main thread, read by the copy between chunks.
+final class CancelFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
+    func set() { lock.lock(); value = true; lock.unlock() }
 }

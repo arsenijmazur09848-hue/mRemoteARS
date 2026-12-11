@@ -39,7 +39,13 @@ final class TerminalSession {
             executable = "/usr/bin/ssh"
             args = ["-p", "\(launch.port)"] + common + [target]
         }
-        view.startProcess(executable: executable, args: args, environment: Self.environment, execName: nil)
+        // A GUI app starts in "/", where nothing can be written: sftp's "get" failed there.
+        // sftp works in Downloads (get/put use it), ssh in the home folder.
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first ?? home
+        let cwd = launch.kind == .sftp ? downloads : home
+        view.startProcess(executable: executable, args: args, environment: Self.environment, execName: nil,
+                          currentDirectory: cwd.path)
     }
 
     /// An External Tool: its expanded command line through /bin/sh. The password, when the
@@ -51,7 +57,8 @@ final class TerminalSession {
         configure()
         var env = Self.environment
         if !password.isEmpty { env.append("\(ToolMacros.passwordVariable)=\(password)") }
-        view.startProcess(executable: "/bin/sh", args: ["-lc", toolCommand], environment: env, execName: nil)
+        view.startProcess(executable: "/bin/sh", args: ["-lc", toolCommand], environment: env, execName: nil,
+                          currentDirectory: FileManager.default.homeDirectoryForCurrentUser.path)
     }
 
     private func configure() {
